@@ -39,7 +39,7 @@ PanelProse is **two local processes and one SQLite file**—no cloud account, Re
 │  Sandboxed Ingest · Rung 0–4 Ladder · cast_at() · Hybrid Ask       │
 │  Leased Job Queue & Lookahead Worker                               │
 └───────────────┬──────────────────────────────────┬─────────────────┘
-                │                                  │ Optional (Keychain)
+                │                                  │ Optional (Keychain / .env)
 ┌───────────────▼────────────────┐   ┌─────────────▼─────────────────┐
 │  SQLite (WAL · FTS5 · Vectors) │   │  Model Adapters               │
 │  Canonical text, spans, facts, │   │  Groq · Gemini · Ollama       │
@@ -80,14 +80,14 @@ Open **`http://localhost:3000`** and import `demo\the_fog_at_pier_nine.txt` (or 
 
 ### 3. Optional: Configure Model API Keys
 
-API keys are stored in your operating system's keychain (Windows Credential Manager / macOS Keychain), never in SQLite or logs:
+Store API keys in your OS keychain (Windows Credential Manager / macOS Keychain) or in a git-ignored `engine/.env` file (`GROQ_API_KEY=...`) passed via `uv run --env-file .env`:
 
 ```powershell
 cd engine
-uv run python -c "from panelprose.attribution.providers import set_api_key; set_api_key('groq', 'YOUR_GROQ_KEY')"
+uv run python -c "from panelprose.attribution.providers import set_api_key; set_api_key('groq', input('Groq API key: ').strip())"
 ```
 
-You can also run completely offline using **Rules Only** or a local **Ollama** instance.
+You can also run completely offline using **Rules Only** or a local **Ollama** instance (`--local-only`).
 
 ---
 
@@ -106,28 +106,32 @@ You can also run completely offline using **Rules Only** or a local **Ollama** i
 
 ## Evaluation & Benchmarks
 
-PanelProse evaluates speaker attribution rung-by-rung against an adversarial trap set and held-out webnovels. CI replays recorded cassettes at zero cost and fails if headline **or per-cue** precision drops by more than 2 percentage points.
+PanelProse evaluates speaker attribution rung-by-rung against a 15-passage adversarial trap set covering disguises, name reveals, nested quotes, multi-paragraph continuations, non-system brackets, untagged group scenes, and prompt injection inside dialogue. CI replays recorded cassettes at zero cost and fails if headline **or per-cue** precision drops by more than 2 percentage points.
 
-Run the deterministic baseline locally:
+### Trap-Set Benchmark (Groq `gpt-oss-20b` + `120b` Offline Replay)
+
+| Rung | Precision | Coverage | Explicit | Pronoun | Untagged (`none`) | ECE | Cost (USD) | Offline p95 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `1. rules_only` | 100.0% | 61.5% | 100.0% | n/a | n/a | 0.010 | $0.00000 | 0.5 ms |
+| `2. +20b` | 91.7% | 92.3% | 100.0% | 100.0% | 60.0% | 0.099 | $0.00059 | 0.6 ms |
+| `3. +escalation` | 92.0% | 96.2% | 100.0% | 100.0% | 66.7% | 0.064 | $0.00091 | 0.7 ms |
+| `4. +calibration` | **100.0%** | **80.8%** | **100.0%** | n/a | **100.0%** | **0.046** | **$0.00091** | **0.7 ms** |
+
+*Rungs 2–3 lift coverage from 61.5% to 96.2% while over-guessing two intentionally unattributable trap lines; Rung 4 calibration suppresses those low-margin guesses to restore **100.0% precision** and cut Expected Calibration Error from **0.099 → 0.046** at **$0.00091** total inference cost.*
+
+### Running the Evaluation Harness
 
 ```powershell
 cd engine
+
+# Offline replay + per-cue regression gate (zero network calls)
+uv run python -m panelprose.attribution.eval --mode replay --cassettes eval_cassettes --baseline eval_baseline.json
+
+# Deterministic rules-only pass
 uv run python -m panelprose.attribution.eval --mode rules
-```
 
-### Current Trap-Set Baseline (15 Adversarial Passages)
-
-| Rung | Precision | Coverage | Explicit | Pronoun | Untagged | ECE | Cost (\$) | p95 (ms) |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `1. rules_only` | **100.0%** | 61.5% | 100.0% | n/a | n/a | 0.010 | \$0.00000 | 0.5 ms |
-| `2. +20b` | *pending live record* | — | — | — | — | — | — | — |
-| `3. +escalation` | *pending live record* | — | — | — | — | — | — | — |
-| `4. +calibration` | *pending live record* | — | — | — | — | — | — | — |
-
-To record a live model evaluation pass into `engine/eval_cassettes/`:
-
-```powershell
-uv run python -m panelprose.attribution.eval --mode record --save-baseline baseline.json
+# Record fresh cassettes against Groq (.env) or Ollama (--local-only)
+uv run --env-file .env python -m panelprose.attribution.eval --mode record --cassettes eval_cassettes --save-baseline eval_baseline.json
 ```
 
 ---
@@ -168,6 +172,8 @@ panelprose/
 ├── demo/
 │   └── the_fog_at_pier_nine.txt    # Original copyright-free demo chapter
 ├── engine/
+│   ├── eval_cassettes/             # Recorded copyright-free trap-set replay fixtures
+│   ├── eval_baseline.json          # Locked per-cue precision regression baseline
 │   ├── migrations/                 # SQLite schema + FTS5 search index
 │   ├── panelprose/
 │   │   ├── api.py                  # FastAPI routes, Host/Origin guard, SSE

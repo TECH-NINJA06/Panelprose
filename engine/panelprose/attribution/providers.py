@@ -358,9 +358,9 @@ class ReplayProvider:
         key = req.cache_key()
         path = self._dir / f"{key}.json"
 
-        if self._mode == "replay":
-            if not path.exists():
-                raise ProviderError(f"No recorded cassette for key {key} at {path}")
+        # Reuse existing cassette in both replay and record modes so repeated
+        # rungs don't re-hit the API or overwrite earlier recordings.
+        if path.exists():
             saved = json.loads(path.read_text(encoding="utf-8"))
             return ProviderResult(
                 output=ModelPassOutput.model_validate(saved["output"]),
@@ -372,9 +372,15 @@ class ReplayProvider:
                 latency_ms=0,
             )
 
+        if self._mode == "replay":
+            raise ProviderError(f"No recorded cassette for key {key} at {path}")
+
         if self._inner is None:
             raise ProviderError("Record mode requires an inner provider")
         result = self._inner.complete(req)
+        if result is None:
+            raise ProviderError("All inner providers failed during record mode")
+
         self._dir.mkdir(parents=True, exist_ok=True)
         path.write_text(
             json.dumps(
@@ -383,7 +389,7 @@ class ReplayProvider:
                     "model": result.model,
                     "input_tokens": result.input_tokens,
                     "output_tokens": result.output_tokens,
-                    "output": result.output.model_dump(),
+                    "output": result.output.model_dump(mode="json"),
                 },
                 indent=2,
                 ensure_ascii=False,
@@ -391,6 +397,7 @@ class ReplayProvider:
             encoding="utf-8",
         )
         return result
+
 
 
 class FallbackProviderChain:
