@@ -1,0 +1,178 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Registered custom properties so ambient mood gradients fade smoothly instead of snapping */
+@property --pp-mood-glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --pp-mood-edge {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+.pp-root {
+  --pp-mood-glow: transparent;
+  --pp-mood-edge: transparent;
+  background-color: var(--pp-bg);
+  background-image:
+    radial-gradient(ellipse 90% 420px at 50% 0%, var(--pp-mood-glow), transparent 72%),
+    linear-gradient(180deg, var(--pp-mood-edge) 0%, transparent 18%);
+  transition:
+    background-color 220ms ease,
+    color 220ms ease,
+    --pp-mood-glow 1200ms ease,
+    --pp-mood-edge 1200ms ease;
+}
+
+/* Dark theme mood palette */
+.pp-root[data-theme="dark"][data-mood="neutral"] {
+  --pp-mood-glow: rgba(15, 17, 21, 0);
+  --pp-mood-edge: rgba(15, 17, 21, 0);
+}
+.pp-root[data-theme="dark"][data-mood="mystery"] {
+  --pp-mood-glow: rgba(56, 114, 168, 0.16);
+  --pp-mood-edge: rgba(30, 58, 95, 0.18);
+}
+.pp-root[data-theme="dark"][data-mood="tense"],
+.pp-root[data-theme="dark"][data-mood="action"] {
+  --pp-mood-glow: rgba(185, 48, 62, 0.16);
+  --pp-mood-edge: rgba(127, 29, 29, 0.16);
+}
+.pp-root[data-theme="dark"][data-mood="calm"] {
+  --pp-mood-glow: rgba(180, 128, 56, 0.14);
+  --pp-mood-edge: rgba(120, 82, 34, 0.12);
+}
+.pp-root[data-theme="dark"][data-mood="somber"] {
+  --pp-mood-glow: rgba(94, 102, 126, 0.16);
+  --pp-mood-edge: rgba(51, 58, 74, 0.16);
+}
+
+/* Light theme mood palette */
+.pp-root[data-theme="light"][data-mood="neutral"] {
+  --pp-mood-glow: rgba(248, 245, 238, 0);
+  --pp-mood-edge: rgba(248, 245, 238, 0);
+}
+.pp-root[data-theme="light"][data-mood="mystery"] {
+  --pp-mood-glow: rgba(59, 108, 156, 0.12);
+  --pp-mood-edge: rgba(59, 108, 156, 0.08);
+}
+.pp-root[data-theme="light"][data-mood="tense"],
+.pp-root[data-theme="light"][data-mood="action"] {
+  --pp-mood-glow: rgba(180, 48, 54, 0.11);
+  --pp-mood-edge: rgba(180, 48, 54, 0.08);
+}
+.pp-root[data-theme="light"][data-mood="calm"] {
+  --pp-mood-glow: rgba(196, 140, 52, 0.14);
+  --pp-mood-edge: rgba(196, 140, 52, 0.09);
+}
+.pp-root[data-theme="light"][data-mood="somber"] {
+  --pp-mood-glow: rgba(92, 100, 118, 0.12);
+  --pp-mood-edge: rgba(92, 100, 118, 0.08);
+}
+
+/* Per-panel content-visibility + intrinsic size estimates prevent scrollbar jitter on upward scroll */
+.pp-panel {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+.pp-panel[data-panel-kind="beat"] {
+  contain-intrinsic-size: auto 240px;
+}
+.pp-panel[data-panel-kind="system_panel"],
+.pp-panel[data-panel-kind="letter"] {
+  contain-intrinsic-size: auto 150px;
+}
+.pp-panel[data-panel-kind="scene_cut"] {
+  contain-intrinsic-size: auto 84px;
+}
+
+/* Scroll-driven entrances & opt-in Focus Beat (no JS scroll listeners) */
+@keyframes pp-panel-enter {
+  from {
+    opacity: 0.35;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pp-focus-band {
+  0% {
+    opacity: var(--pp-focus-dim, 0.6);
+  }
+  30% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: var(--pp-focus-dim, 0.6);
+  }
+}
+
+@supports (animation-timeline: view()) {
+  .pp-panel-stage[data-motion="on"] .pp-panel {
+    animation-name: pp-panel-enter;
+    animation-timing-function: ease-out;
+    animation-fill-mode: both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 28%;
+  }
+
+  .pp-panel-stage[data-focus-beat="on"] .pp-panel {
+    animation-name: pp-focus-band;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: view();
+    animation-range: cover 0% cover 100%;
+  }
+}
+
+/* Always respect prefers-reduced-motion: disable entrances, fades, and focus animations */
+@media (prefers-reduced-motion: reduce) {
+  .pp-root {
+    transition: none;
+  }
+  .pp-panel-stage .pp-panel {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* CSS Custom Highlight API styling for Cast Mode spoken word */
+::highlight(panelprose-spoken) {
+  background-color: rgba(56, 189, 248, 0.28);
+  color: inherit;
+}
