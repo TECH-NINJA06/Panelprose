@@ -1,0 +1,14 @@
+.venv/
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+gold_labels.jsonl
+__pycache__/
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+tests/
+eval_cassettes/
+eval_baseline.json

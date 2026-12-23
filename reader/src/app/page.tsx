@@ -21,6 +21,7 @@ import { ChapterEnd, MoodFx, MoodStrip } from "../components/Stage";
 import { TopBar } from "../components/TopBar";
 import type { SpanInspect } from "../components/XrayPopover";
 import type { components } from "../lib/api-types";
+import { API_BASE, apiFetch, setAccessToken } from "../lib/api";
 import { CastAudioController } from "../lib/castAudio";
 import { computePanelLayout, resolveSceneMoodAtBlock, type MoodKey } from "../lib/panelLayout";
 import { MEASURE_CH, readSeen, usePreferences, writeSeen } from "../lib/prefs";
@@ -29,7 +30,6 @@ import { normalizeTitle, wordCount } from "../lib/staging";
 import { HUE_SLOTS, type ArtStyle, type ThemeMode } from "../lib/theme";
 import { useChapterEvents } from "../lib/useChapterEvents";
 
-const API_BASE = "http://127.0.0.1:8000";
 const STRIDE = 100_000;
 
 type NovelSummary = components["schemas"]["NovelSummaryDTO"];
@@ -54,6 +54,7 @@ export default function HomePage() {
 
   const [novels, setNovels] = useState<NovelSummary[]>([]);
   const [engineOnline, setEngineOnline] = useState<boolean | null>(null);
+  const [needsKey, setNeedsKey] = useState<"missing" | "wrong" | null>(null);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
   const [activeNovel, setActiveNovel] = useState<NovelSummary | null>(null);
   const [chapters, setChapters] = useState<ChapterMeta[]>([]);
@@ -184,10 +185,14 @@ export default function HomePage() {
   /* ───────────── Loading ───────────── */
   const loadNovels = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/novels`);
-      if (res.ok) {
+      const res = await apiFetch(`${API_BASE}/novels`);
+      if (res.status === 401) {
+        setEngineOnline(true);
+        setNeedsKey((prev) => (prev === null ? "missing" : "wrong"));
+      } else if (res.ok) {
         setNovels(await res.json());
         setEngineOnline(true);
+        setNeedsKey(null);
       } else {
         setEngineOnline(false);
       }
@@ -198,7 +203,7 @@ export default function HomePage() {
 
   const loadStatus = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/status`);
+      const res = await apiFetch(`${API_BASE}/status`);
       if (res.ok) setEngineStatus(await res.json());
     } catch {
       // Optional
@@ -211,9 +216,25 @@ export default function HomePage() {
     void loadStatus();
   }, [loadNovels, loadStatus]);
 
+  // A sleeping hosted engine can take a minute to wake: keep retrying quietly
+  useEffect(() => {
+    if (engineOnline !== false) return;
+    const id = window.setInterval(() => void loadNovels(), 5000);
+    return () => window.clearInterval(id);
+  }, [engineOnline, loadNovels]);
+
+  const unlock = useCallback(
+    async (key: string) => {
+      setAccessToken(key.trim() || null);
+      await loadNovels();
+      void loadStatus();
+    },
+    [loadNovels, loadStatus]
+  );
+
   const loadInspect = useCallback(async (chapterId: number) => {
     try {
-      const res = await fetch(`${API_BASE}/chapters/${chapterId}/inspect`);
+      const res = await apiFetch(`${API_BASE}/chapters/${chapterId}/inspect`);
       if (!res.ok) return;
       const data: ChapterInspect = await res.json();
       const map: InspectMap = new Map();
@@ -226,7 +247,7 @@ export default function HomePage() {
 
   const loadCorrections = useCallback(async (novelId: number) => {
     try {
-      const res = await fetch(`${API_BASE}/novels/${novelId}/corrections`);
+      const res = await apiFetch(`${API_BASE}/novels/${novelId}/corrections`);
       if (!res.ok) return;
       const list: Correction[] = await res.json();
       setOrphanedCorrections(list.filter((c) => c.status === "orphaned"));
@@ -237,7 +258,7 @@ export default function HomePage() {
 
   const putProgress = useCallback(async (novelId: number, position: number, finishedChapter?: number) => {
     try {
-      const res = await fetch(`${API_BASE}/novels/${novelId}/progress`, {
+      const res = await apiFetch(`${API_BASE}/novels/${novelId}/progress`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
@@ -256,7 +277,7 @@ export default function HomePage() {
       pendingFocusRef.current = focus ?? null;
       let data: CompiledChapter;
       try {
-        const res = await fetch(`${API_BASE}/novels/${novelId}/chapters/${ordinal}`);
+        const res = await apiFetch(`${API_BASE}/novels/${novelId}/chapters/${ordinal}`);
         if (!res.ok) throw new Error(String(res.status));
         data = await res.json();
       } catch {
@@ -381,7 +402,7 @@ export default function HomePage() {
     if (!activeNovel || !chapter) return;
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(`${API_BASE}/novels/${activeNovel.id}/cast?at=${activePosition}`);
+        const res = await apiFetch(`${API_BASE}/novels/${activeNovel.id}/cast?at=${activePosition}`);
         if (!res.ok) return;
         const data: CastResponse = await res.json();
         setCastMembers(data.members);
@@ -474,7 +495,7 @@ export default function HomePage() {
       knownNamesRef.current = new Map();
       castBaselineRef.current = null;
       try {
-        const res = await fetch(`${API_BASE}/novels/${novel.id}/chapters`);
+        const res = await apiFetch(`${API_BASE}/novels/${novel.id}/chapters`);
         if (res.ok) setChapters(await res.json());
       } catch {
         // The chapter fetch below reports errors
@@ -515,7 +536,7 @@ export default function HomePage() {
       try {
         const form = new FormData();
         form.append("file", file);
-        const res = await fetch(`${API_BASE}/novels`, { method: "POST", body: form });
+        const res = await apiFetch(`${API_BASE}/novels`, { method: "POST", body: form });
         if (!res.ok) {
           const body = await res.json().catch(() => ({ detail: "Import failed" }));
           pushToast({ title: "Import failed", body: String(body.detail ?? ""), tone: "error" });
@@ -566,7 +587,7 @@ export default function HomePage() {
 
   const setLocalOnly = useCallback(async (value: boolean) => {
     try {
-      const res = await fetch(`${API_BASE}/settings`, {
+      const res = await apiFetch(`${API_BASE}/settings`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ local_only: value }),
@@ -763,6 +784,8 @@ export default function HomePage() {
           <Library
             novels={novels}
             engineOnline={engineOnline}
+            needsKey={needsKey}
+            onUnlock={(k) => void unlock(k)}
             uploading={uploading}
             styleFor={styleFor}
             onOpen={(n) => void openNovel(n)}

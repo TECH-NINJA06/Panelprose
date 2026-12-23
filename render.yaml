@@ -1,0 +1,31 @@
+# Render Blueprint for the PanelProse engine (the reader deploys separately on Vercel).
+# New > Blueprint in the Render dashboard, pick this repository, then fill in the
+# values marked sync: false when prompted.
+services:
+  - type: web
+    name: panelprose-engine
+    runtime: docker
+    rootDir: engine
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    # A persistent disk needs a paid instance. On the free plan delete `plan` and `disk`:
+    # it still works, but the library resets whenever the instance restarts or redeploys.
+    plan: starter
+    disk:
+      name: panelprose-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      # Shared key the reader asks for once per browser. Render generates a random one;
+      # copy it from the service's Environment tab.
+      - key: PANELPROSE_ACCESS_TOKEN
+        generateValue: true
+      # Your Vercel URL, e.g. https://panelprose.vercel.app (comma-separate several)
+      - key: PANELPROSE_ALLOWED_ORIGINS
+        sync: false
+      # Optional: Groq key for model enrichment and Ask. Chapter text is sent to Groq.
+      - key: GROQ_API_KEY
+        sync: false
+      # Set to 1 to keep everything rules-only and never call a cloud model
+      - key: PANELPROSE_LOCAL_ONLY
+        value: "0"

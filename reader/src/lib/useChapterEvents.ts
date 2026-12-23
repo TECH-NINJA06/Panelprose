@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { eventsUrl } from "./api";
 import type { components } from "./api-types";
 
 export type CompiledChapter = components["schemas"]["CompiledChapterDTO"];
@@ -243,7 +244,7 @@ export function useChapterEvents({
   // Subscribe to FastAPI named SSE stream
   useEffect(() => {
     if (novelId === null) return;
-    const es = new EventSource(`${apiBase}/novels/${novelId}/events`);
+    const es = new EventSource(eventsUrl(`${apiBase}/novels/${novelId}/events`));
 
     const onPatch = (evt: MessageEvent) => {
       try {

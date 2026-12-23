@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { apiFetch } from "../lib/api";
 import type { components } from "../lib/api-types";
 import { Drawer } from "./Drawer";
 import { IconLock } from "./Icons";
@@ -46,7 +47,7 @@ export function AskDrawer({
     setMode("ask");
     setAsked(q.trim());
     try {
-      const res = await fetch(`${apiBase}/novels/${novelId}/ask`, {
+      const res = await apiFetch(`${apiBase}/novels/${novelId}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: q.trim(), at: atPosition, local_only: localOnly }),
@@ -69,7 +70,7 @@ export function AskDrawer({
     setMode("previously");
     setAsked(null);
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `${apiBase}/novels/${novelId}/previously?at=${atPosition}&local_only=${localOnly}`
       );
       if (!res.ok) {

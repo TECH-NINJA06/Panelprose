@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { apiFetch } from "../lib/api";
 import type { components } from "../lib/api-types";
 import { HUE_SLOTS, type ThemeMode } from "../lib/theme";
 
@@ -43,7 +44,7 @@ export function CorrectionPopover({
     setSaving(true);
     setErr(null);
     try {
-      const res = await fetch(`${apiBase}/novels/${novelId}/corrections`, {
+      const res = await apiFetch(`${apiBase}/novels/${novelId}/corrections`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

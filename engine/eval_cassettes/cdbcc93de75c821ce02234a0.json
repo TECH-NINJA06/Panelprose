@@ -1,0 +1,29 @@
+{
+  "provider_name": "ollama",
+  "model": "llama3",
+  "input_tokens": 295,
+  "output_tokens": 88,
+  "output": {
+    "quotes": [
+      {
+        "q": 4,
+        "speaker": "c3",
+        "cue": "pronoun",
+        "new_name": null
+      }
+    ],
+    "scenes": [
+      {
+        "first_block": 0,
+        "mood": "neutral",
+        "place_quote": "North bridge"
+      }
+    ],
+    "beats": [
+      {
+        "block": 2,
+        "strength": 3
+      }
+    ]
+  }
+}

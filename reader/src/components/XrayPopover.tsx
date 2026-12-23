@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { apiFetch } from "../lib/api";
 import type { components } from "../lib/api-types";
 
 export type SpanInspect = components["schemas"]["SpanInspectDTO"];
@@ -22,7 +23,7 @@ export function XrayPopover({ item, chapterId, apiBase, onSaved, onClose }: Prop
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await fetch(`${apiBase}/chapters/${chapterId}/gold-labels`, {
+      const res = await apiFetch(`${apiBase}/chapters/${chapterId}/gold-labels`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

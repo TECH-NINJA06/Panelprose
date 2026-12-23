@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import os
 import queue as stdlib_queue
+import re
 import tempfile
 import threading
 from contextlib import asynccontextmanager
@@ -124,17 +126,29 @@ class EnrichmentWorker:
         finally:
             conn.close()
 
+
+def _env_list(name: str) -> set[str]:
+    return {v.strip().rstrip("/") for v in os.environ.get(name, "").split(",") if v.strip()}
+
+
+# Local defaults; a deployment adds its own domains through environment variables:
+#   PANELPROSE_ALLOWED_HOSTS=panelprose-engine.onrender.com   ("*" disables the Host check)
+#   PANELPROSE_ALLOWED_ORIGINS=https://panelprose.vercel.app
+#   PANELPROSE_ALLOWED_ORIGIN_REGEX=https://panelprose-.*\.vercel\.app   (preview deploys)
 ALLOWED_HOSTS = {
     "127.0.0.1:8000",
     "localhost:8000",
     "127.0.0.1",
     "localhost",
     "testserver",
-}
+} | _env_list("PANELPROSE_ALLOWED_HOSTS") | _env_list("RENDER_EXTERNAL_HOSTNAME")
 ALLOWED_ORIGINS = {
     "http://127.0.0.1:3000",
     "http://localhost:3000",
-}
+} | _env_list("PANELPROSE_ALLOWED_ORIGINS")
+ALLOWED_ORIGIN_REGEX = os.environ.get("PANELPROSE_ALLOWED_ORIGIN_REGEX") or None
+# Paths a load balancer may call without the access token or a matching Host header
+_PUBLIC_PATHS = {"/health"}
 
 
 class SpanDTO(BaseModel):
@@ -374,6 +388,7 @@ def create_app(
     *,
     start_worker: bool = False,
     local_only: bool | None = None,
+    access_token: str | None = None,
 ) -> FastAPI:
     resolved_db = db_path or DEFAULT_DB_PATH
 
@@ -394,29 +409,47 @@ def create_app(
         _env_flag("PANELPROSE_LOCAL_ONLY", False) if local_only is None else local_only
     )
     app.state.worker = EnrichmentWorker(app)
+    # When set, every request must carry it (Authorization: Bearer, or ?token= for SSE)
+    app.state.access_token = access_token if access_token is not None else (
+        os.environ.get("PANELPROSE_ACCESS_TOKEN") or None
+    )
 
 
     conn = connect(resolved_db)
     apply_migrations(conn)
     conn.close()
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(ALLOWED_ORIGINS),
-        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
-        allow_headers=["Content-Type", "If-None-Match"],
-        expose_headers=["ETag"],
-    )
 
     @app.middleware("http")
     async def verify_local_host_and_origin(request: Request, call_next):
+        if request.url.path in _PUBLIC_PATHS:
+            return await call_next(request)
         host = request.headers.get("host", "")
-        if host not in ALLOWED_HOSTS:
+        if "*" not in ALLOWED_HOSTS and host not in ALLOWED_HOSTS:
             return JSONResponse({"detail": "Forbidden host"}, status_code=403)
         origin = request.headers.get("origin")
-        if origin and origin not in ALLOWED_ORIGINS:
+        if origin and origin not in ALLOWED_ORIGINS and not (
+            ALLOWED_ORIGIN_REGEX and re.fullmatch(ALLOWED_ORIGIN_REGEX, origin)
+        ):
             return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
+        token = app.state.access_token
+        if token and request.method != "OPTIONS":
+            auth = request.headers.get("authorization", "")
+            supplied = auth[7:] if auth.lower().startswith("bearer ") else request.query_params.get("token", "")
+            if not hmac.compare_digest(supplied.encode(), token.encode()):
+                return JSONResponse({"detail": "Access token required"}, status_code=401)
         return await call_next(request)
+
+    # Added last so it wraps the checks above: refusals still carry CORS headers,
+    # letting the reader tell "wrong key" apart from "engine unreachable".
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(ALLOWED_ORIGINS),
+        allow_origin_regex=ALLOWED_ORIGIN_REGEX,
+        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+        allow_headers=["Content-Type", "If-None-Match", "Authorization"],
+        expose_headers=["ETag"],
+    )
 
     def get_db():
         return connect(app.state.db_path)

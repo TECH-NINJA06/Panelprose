@@ -217,8 +217,25 @@ panelprose/
 
 ---
 
+## Deploying (Vercel + Render)
+
+The reader is a static Next.js app (Vercel, root directory `reader`); the engine is one Docker container (`engine/Dockerfile`, Render Blueprint in `render.yaml`).
+
+| Where | Variable | Purpose |
+| :--- | :--- | :--- |
+| Vercel | `NEXT_PUBLIC_API_BASE` | Engine URL, e.g. `https://panelprose-engine.onrender.com` (baked in at build time) |
+| Render | `PANELPROSE_ACCESS_TOKEN` | Shared key every request must carry; the reader asks for it once per browser |
+| Render | `PANELPROSE_ALLOWED_ORIGINS` | Reader origin(s), comma-separated, e.g. `https://panelprose.vercel.app` |
+| Render | `PANELPROSE_ALLOWED_ORIGIN_REGEX` | Optional, for Vercel preview URLs |
+| Render | `GROQ_API_KEY` / `GEMINI_API_KEY` | Optional model providers (chapter text is sent to them) |
+| Render | `PANELPROSE_LOCAL_ONLY` | `1` blocks all cloud model calls |
+
+The engine stores everything in SQLite at `/data/panelprose.db`; attach a persistent disk at `/data` or the library resets on every restart. Render's own hostname is trusted automatically (`RENDER_EXTERNAL_HOSTNAME`); other hosts can be added with `PANELPROSE_ALLOWED_HOSTS`.
+
+---
+
 ## Security & Privacy
 
 * **Untrusted Book Input:** EPUB archives are rejected if unpacked size exceeds 200 MB, entry count exceeds 5,000, or any entry attempts path traversal. Story text always renders as React text nodes, never raw HTML.
-* **Local-Only Binding:** The API binds to `127.0.0.1` and enforces strict `Host` and `Origin` allowlists so other browser tabs cannot read your library.
+* **Local-Only Binding:** Locally the API binds to `127.0.0.1` and enforces strict `Host` and `Origin` allowlists so other browser tabs cannot read your library. Deployed, it additionally requires `PANELPROSE_ACCESS_TOKEN` on every request except `/health`.
 * **Prompt-Injection Containment:** Attribution models have no tools, answer strictly with offered candidate codes, and any hallucinated name not appearing verbatim in the chapter is discarded.

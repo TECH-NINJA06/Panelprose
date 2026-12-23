@@ -1,0 +1,21 @@
+{
+  "rung_name": "4. +calibration",
+  "total_quotes": 26,
+  "shown_quotes": 21,
+  "correct_shown": 21,
+  "precision": 1.0,
+  "coverage": 0.8076923076923077,
+  "per_cue_precision": {
+    "explicit": 1.0,
+    "pronoun": null,
+    "none": 1.0
+  },
+  "per_cue_coverage": {
+    "explicit": 1.0,
+    "pronoun": 0.0,
+    "none": 0.5714285714285714
+  },
+  "ece": 0.04620792547667584,
+  "cost_usd": 0.00090504,
+  "p95_latency_ms": 0.698499999998603
+}

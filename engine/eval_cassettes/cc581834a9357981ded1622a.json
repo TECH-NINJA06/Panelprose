@@ -1,0 +1,24 @@
+{
+  "provider_name": "groq",
+  "model": "openai/gpt-oss-20b",
+  "input_tokens": 520,
+  "output_tokens": 146,
+  "output": {
+    "quotes": [
+      {
+        "q": 1,
+        "speaker": "c1",
+        "cue": "explicit",
+        "new_name": null
+      }
+    ],
+    "scenes": [
+      {
+        "first_block": 0,
+        "mood": "neutral",
+        "place_quote": null
+      }
+    ],
+    "beats": []
+  }
+}

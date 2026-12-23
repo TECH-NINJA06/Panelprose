@@ -1,0 +1,34 @@
+{
+  "provider_name": "ollama",
+  "model": "llama3",
+  "input_tokens": 227,
+  "output_tokens": 108,
+  "output": {
+    "quotes": [
+      {
+        "q": 1,
+        "speaker": "c1",
+        "cue": "pronoun",
+        "new_name": null
+      }
+    ],
+    "scenes": [
+      {
+        "first_block": 0,
+        "mood": "neutral",
+        "place_quote": null
+      },
+      {
+        "first_block": 1,
+        "mood": "neutral",
+        "place_quote": null
+      }
+    ],
+    "beats": [
+      {
+        "block": 1,
+        "strength": 1
+      }
+    ]
+  }
+}

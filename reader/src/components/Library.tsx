@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { API_BASE } from "../lib/api";
 import type { components } from "../lib/api-types";
 import { hashString, type ArtStyle } from "../lib/theme";
 import { IconBook, IconUpload } from "./Icons";
@@ -11,14 +12,51 @@ type NovelSummary = components["schemas"]["NovelSummaryDTO"];
 interface Props {
   novels: NovelSummary[];
   engineOnline: boolean | null;
+  needsKey: "missing" | "wrong" | null;
+  onUnlock: (key: string) => void;
   uploading: boolean;
   styleFor: (novelId: number) => ArtStyle;
   onOpen: (novel: NovelSummary) => void;
   onImport: (file: File) => void;
 }
 
-export function Library({ novels, engineOnline, uploading, styleFor, onOpen, onImport }: Props) {
+export function Library({ novels, engineOnline, needsKey, onUnlock, uploading, styleFor, onOpen, onImport }: Props) {
   const [dragging, setDragging] = useState(false);
+  const [key, setKey] = useState("");
+  const isLocal = /127\.0\.0\.1|localhost/.test(API_BASE);
+
+  if (needsKey) {
+    return (
+      <section className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-5 text-center font-sans">
+        <Logo size={52} />
+        <h1 className="mt-6 font-serif text-3xl font-semibold">This library is private</h1>
+        <p className="mt-2 text-[14px] text-[var(--pp-muted)]">
+          Enter the access key set as <code className="font-mono text-[12.5px]">PANELPROSE_ACCESS_TOKEN</code> on the engine. It is saved in this browser only.
+        </p>
+        <form
+          className="mt-6 flex w-full gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onUnlock(key);
+          }}
+        >
+          <input
+            type="password"
+            autoFocus
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder="Access key"
+            aria-label="Access key"
+            className="pp-focusable flex-1 rounded-xl border border-[var(--pp-border)] bg-[var(--pp-surface)] px-3.5 py-2.5 text-[14px] outline-none"
+          />
+          <button type="submit" className="pp-focusable rounded-xl bg-[var(--pp-accent)] px-4 text-[14px] font-semibold text-[var(--pp-accent-fg)]">
+            Unlock
+          </button>
+        </form>
+        {needsKey === "wrong" && <p className="mt-3 text-[13px] text-red-500">That key was not accepted.</p>}
+      </section>
+    );
+  }
 
   const handleFiles = (files: FileList | null) => {
     const f = files?.[0];
@@ -70,13 +108,19 @@ export function Library({ novels, engineOnline, uploading, styleFor, onOpen, onI
 
       {engineOnline === false && (
         <div className="mb-10 rounded-2xl border border-red-500/30 bg-red-500/5 p-5 text-[14px]">
-          <div className="font-semibold text-red-500">The engine isn&apos;t running</div>
+          <div className="font-semibold text-red-500">{isLocal ? "The engine isn't running" : "Waking up the engine…"}</div>
+          {!isLocal ? (
+            <p className="mt-1 text-[var(--pp-muted)]">
+              A sleeping server can take up to a minute to start. This page retries on its own.
+            </p>
+          ) : (
           <p className="mt-1 text-[var(--pp-muted)]">
             Start both processes from the repository root with{" "}
             <code className="rounded bg-[var(--pp-surface-2)] px-1.5 py-0.5 font-mono text-[12.5px] text-[var(--pp-fg)]">.\scripts\start.ps1</code>{" "}
             — or just the engine with{" "}
             <code className="rounded bg-[var(--pp-surface-2)] px-1.5 py-0.5 font-mono text-[12.5px] text-[var(--pp-fg)]">uv run python -m uvicorn panelprose.api:app</code>.
           </p>
+          )}
         </div>
       )}
 
