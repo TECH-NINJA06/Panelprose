@@ -21,6 +21,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Engine Status */
+        get: operations["engine_status_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Settings */
+        put: operations["update_settings_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/novels": {
         parameters: {
             query?: never;
@@ -428,6 +462,19 @@ export interface components {
             correction: components["schemas"]["CorrectionDTO"];
             patch: components["schemas"]["ChapterPatchDTO"];
         };
+        /** EngineStatusDTO */
+        EngineStatusDTO: {
+            /** Worker Running */
+            worker_running: boolean;
+            /** Local Only */
+            local_only: boolean;
+            /** Providers */
+            providers: components["schemas"]["ProviderInfoDTO"][];
+            /** Queued Jobs */
+            queued_jobs: number;
+            /** Running Jobs */
+            running_jobs: number;
+        };
         /** GoldLabelInputDTO */
         GoldLabelInputDTO: {
             /** Q Id */
@@ -512,6 +559,16 @@ export interface components {
             /** Finished Chapter */
             finished_chapter?: number | null;
         };
+        /** ProviderInfoDTO */
+        ProviderInfoDTO: {
+            /** Name */
+            name: string;
+            /**
+             * Locality
+             * @enum {string}
+             */
+            locality: "cloud" | "local" | "replay";
+        };
         /** RetrievedPassageDTO */
         RetrievedPassageDTO: {
             /** Block Id */
@@ -552,6 +609,11 @@ export interface components {
             mood: string;
             /** Place Quote */
             place_quote: string;
+        };
+        /** SettingsUpdateDTO */
+        SettingsUpdateDTO: {
+            /** Local Only */
+            local_only: boolean;
         };
         /** SpanDTO */
         SpanDTO: {
@@ -647,6 +709,59 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    engine_status_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineStatusDTO"];
+                };
+            };
+        };
+    };
+    update_settings_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsUpdateDTO"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineStatusDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

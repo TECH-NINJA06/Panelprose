@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SpanType = Literal["speech", "thought", "narration", "system", "document"]
@@ -42,6 +43,7 @@ class AnnotatedBlock(BaseModel):
     layout: LayoutType
     spans: list[Span]
     display_breaks: list[int] = Field(default_factory=list)
+    is_heading: bool = False
 
     @model_validator(mode="after")
     def validate_span_integrity(self) -> AnnotatedBlock:

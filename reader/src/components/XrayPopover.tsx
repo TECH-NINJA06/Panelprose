@@ -47,7 +47,7 @@ export function XrayPopover({ item, chapterId, apiBase, onSaved, onClose }: Prop
   return (
     <form
       onSubmit={submit}
-      className="mt-2 rounded-md border border-amber-400/50 bg-[var(--pp-bg)] p-3 text-xs shadow-lg"
+      className="pp-pop mt-2 rounded-xl border bg-[var(--pp-surface)] p-3 font-sans text-xs not-italic shadow-xl" style={{ borderColor: "color-mix(in srgb, var(--pp-xray) 50%, transparent)" }}
     >
       <div className="mb-2 flex items-center justify-between text-[11px] text-[var(--pp-muted)]">
         <span>
@@ -63,7 +63,7 @@ export function XrayPopover({ item, chapterId, apiBase, onSaved, onClose }: Prop
           placeholder="Gold speaker (blank = unknown)"
           value={speaker}
           onChange={(e) => setSpeaker(e.target.value)}
-          className="min-w-[180px] flex-1 rounded border border-[var(--pp-border)] bg-transparent px-2 py-1 text-[var(--pp-fg)]"
+          className="min-w-[180px] flex-1 rounded-md border border-[var(--pp-border)] bg-[var(--pp-bg)] px-2 py-1 text-[var(--pp-fg)]"
         />
         <select
           value={cue}
@@ -77,7 +77,7 @@ export function XrayPopover({ item, chapterId, apiBase, onSaved, onClose }: Prop
         <button
           type="submit"
           disabled={saving}
-          className="rounded bg-amber-500/20 px-2.5 py-1 font-medium text-amber-300 hover:bg-amber-500/30"
+          className="rounded-md px-2.5 py-1 font-semibold" style={{ background: "var(--pp-xray-soft)", color: "var(--pp-xray)" }}
         >
           {saving ? "Saving..." : "Save Gold"}
         </button>

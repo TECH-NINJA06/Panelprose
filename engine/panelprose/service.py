@@ -6,11 +6,12 @@ import re
 import sqlite3
 from pathlib import Path
 
+from .ask import index_novel_blocks
 from .ingest import NORMALISER_VERSION, ParsedNovel, ingest_epub, ingest_txt
 from .models import AnnotatedBlock, RawBlock
 from .offsets import to_utf16_block
 from .rules import run_deterministic_rules
-from .ask import index_novel_blocks
+from .staging import STAGING_VERSION, rule_scenes, stage_rules_only
 
 _SENTENCE_BREAK_RE = re.compile(r"[.!?][\"'\u201d\u2019]?\s+")
 
@@ -35,6 +36,19 @@ def compute_display_breaks(block: AnnotatedBlock, word_threshold: int = 120) -> 
             words_since_break = 0
         cursor = end_idx
     return breaks
+
+
+def scenes_to_json(scenes, block_id_by_ordinal: dict[int, int]) -> list[dict]:
+    """Serialize RuleScene-like objects (ordinal-based) into the block-id based DTO shape."""
+    return [
+        {
+            "first_block": block_id_by_ordinal.get(sc.first_block, 0),
+            "last_block": block_id_by_ordinal.get(sc.last_block, 0),
+            "mood": sc.mood,
+            "place_quote": sc.place_quote or "",
+        }
+        for sc in scenes
+    ]
 
 
 def import_novel_file(
@@ -153,11 +167,17 @@ def get_or_compile_chapter(
 
     chapter_id = int(ch_row["id"])
     cached = conn.execute(
-        "SELECT doc_json, etag FROM compiled_chapter WHERE chapter_id = ?",
+        "SELECT doc_json, etag, version FROM compiled_chapter WHERE chapter_id = ?",
         (chapter_id,),
     ).fetchone()
+    prior_version = 0
     if cached is not None:
-        return json.loads(cached["doc_json"]), str(cached["etag"])
+        cached_doc = json.loads(cached["doc_json"])
+        # Rules-tier docs compiled before the current staging rules are rebuilt once;
+        # model-tier docs are never touched here.
+        if cached_doc.get("enrichment_tier") != "rules" or cached_doc.get("staging") == STAGING_VERSION:
+            return cached_doc, str(cached["etag"])
+        prior_version = int(cached["version"])
 
     block_rows = conn.execute(
         """
@@ -184,7 +204,7 @@ def get_or_compile_chapter(
     ]
     block_id_by_ordinal = {int(r["ordinal"]): int(r["id"]) for r in block_rows}
 
-    annotated = run_deterministic_rules(raw_blocks)
+    annotated = stage_rules_only(run_deterministic_rules(raw_blocks))
     utf16_blocks: list[dict] = []
     for blk in annotated:
         real_id = block_id_by_ordinal[blk.ordinal]
@@ -203,17 +223,11 @@ def get_or_compile_chapter(
         "ordinal": int(ch_row["ordinal"]),
         "total_chapters": int(total_chapters),
         "title": str(ch_row["title"]),
-        "version": 1,
+        "version": prior_version + 1,
         "enrichment_tier": "rules",
+        "staging": STAGING_VERSION,
         "text_sha256": str(ch_row["text_sha256"]),
-        "scenes": [
-            {
-                "first_block": utf16_blocks[0]["block_id"] if utf16_blocks else 0,
-                "last_block": utf16_blocks[-1]["block_id"] if utf16_blocks else 0,
-                "mood": "neutral",
-                "place_quote": "",
-            }
-        ],
+        "scenes": scenes_to_json(rule_scenes(annotated), block_id_by_ordinal),
         "blocks": utf16_blocks,
     }
     doc_json = json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
@@ -223,14 +237,14 @@ def get_or_compile_chapter(
         conn.execute(
             """
             INSERT INTO compiled_chapter (chapter_id, version, doc_json, etag)
-            VALUES (?, 1, ?, ?)
+            VALUES (?, ?, ?, ?)
             ON CONFLICT(chapter_id) DO UPDATE SET
                 version = excluded.version,
                 doc_json = excluded.doc_json,
                 etag = excluded.etag,
                 updated_at = datetime('now')
             """,
-            (chapter_id, doc_json, etag),
+            (chapter_id, prior_version + 1, doc_json, etag),
         )
 
     return doc, etag

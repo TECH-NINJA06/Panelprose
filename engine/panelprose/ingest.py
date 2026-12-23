@@ -6,6 +6,7 @@ import re
 import unicodedata
 import zipfile
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 from bs4 import BeautifulSoup, Tag
@@ -258,19 +259,68 @@ def ingest_epub(path: Path) -> ParsedNovel:
     )
 
 
+_TXT_HEADING_RE = re.compile(
+    r"^(?:chapter|prologue|epilogue|interlude|part|book|side story|afterword)\b[^\n]{0,90}$",
+    re.IGNORECASE,
+)
+_TXT_BYLINE_RE = re.compile(r"^by\s+(.{1,80})$", re.IGNORECASE)
+
+
+def _is_txt_heading(paragraph: str) -> bool:
+    line = paragraph.strip()
+    return "\n" not in line and bool(_TXT_HEADING_RE.match(line))
+
+
 def ingest_txt(path: Path, title: str | None = None, author: str = "") -> ParsedNovel:
+    """Plain-text import. Paragraphs are separated by blank lines.
+
+    Lines such as "Chapter 3: The Lantern" or "Prologue" start a new chapter and stay in
+    it as its first (heading) block. A short front matter before the first heading
+    ("The Fog at Pier Nine" / "by A. Writer") supplies the title and author instead of
+    becoming a chapter of its own.
+    """
     raw_bytes = path.read_bytes()
     source_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    text = raw_bytes.decode("utf-8", errors="replace")
+    text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff")
 
-    raw_paras = re.split(r"\r?\n\s*\r?\n", text)
-    items = [(p, False, False, False) for p in raw_paras if p.strip()]
-    chapter = build_canonical_chapter(0, title or path.stem, items)
+    raw_paras = [p for p in re.split(r"\r?\n\s*\r?\n", text) if p.strip()]
+    heading_idx = [i for i, p in enumerate(raw_paras) if _is_txt_heading(p)]
+
+    novel_title = title or path.stem
+    novel_author = author
+
+    if not heading_idx:
+        items = [(p, False, False, False) for p in raw_paras]
+        chapters = [build_canonical_chapter(0, novel_title, items)]
+    else:
+        front = raw_paras[: heading_idx[0]]
+        groups: list[tuple[str, list[str]]] = []
+        if front:
+            short_front = len(front) <= 3 and all(len(p.split()) <= 14 for p in front)
+            if short_front:
+                novel_title = normalize_paragraph(front[0]) or novel_title
+                for p in front[1:]:
+                    m = _TXT_BYLINE_RE.match(normalize_paragraph(p))
+                    if m and not novel_author:
+                        novel_author = m.group(1)
+            else:
+                groups.append((novel_title, front))
+        bounds = heading_idx + [len(raw_paras)]
+        for start, end in pairwise(bounds):
+            groups.append((normalize_paragraph(raw_paras[start]), raw_paras[start:end]))
+
+        chapters = []
+        for ordinal, (ch_title, paras) in enumerate(groups):
+            items = [
+                (p, False, _is_txt_heading(p) and i == 0, False)
+                for i, p in enumerate(paras)
+            ]
+            chapters.append(build_canonical_chapter(ordinal, ch_title, items))
 
     return ParsedNovel(
-        title=normalize_paragraph(title or path.stem),
-        author=normalize_paragraph(author),
+        title=normalize_paragraph(novel_title) or path.stem,
+        author=normalize_paragraph(novel_author),
         source_format="txt",
         source_sha256=source_sha256,
-        chapters=[chapter],
+        chapters=chapters,
     )

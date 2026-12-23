@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from panelprose.api import create_app
 
 LIGHT_BG = "#F8F5EE"
+SEPIA_BG = "#F3EAD7"  # sepia reuses the light slots
 DARK_BG = "#0F1115"
 
 # Must stay in sync with reader/src/lib/theme.ts
@@ -41,6 +42,8 @@ def test_all_12_hue_slots_pass_wcag_aa_contrast() -> None:
     for idx, color in enumerate(LIGHT_SLOTS):
         ratio = _contrast_ratio(color, LIGHT_BG)
         assert ratio >= 4.5, f"Light slot {idx} ({color}) ratio {ratio:.2f} < 4.5"
+        sepia = _contrast_ratio(color, SEPIA_BG)
+        assert sepia >= 4.5, f"Sepia slot {idx} ({color}) ratio {sepia:.2f} < 4.5"
     for idx, color in enumerate(DARK_SLOTS):
         ratio = _contrast_ratio(color, DARK_BG)
         assert ratio >= 4.5, f"Dark slot {idx} ({color}) ratio {ratio:.2f} < 4.5"

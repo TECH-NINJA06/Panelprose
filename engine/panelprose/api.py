@@ -2,17 +2,37 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import queue as stdlib_queue
 import tempfile
+import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi import (
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from .ask import AskAnswerProvider, GroqAskProvider, ask_story, build_previously
+from .attribution.providers import (
+    FallbackProviderChain,
+    GeminiProvider,
+    GroqProvider,
+    OllamaProvider,
+    get_api_key,
+)
 from .corrections import (
     capture_anchor,
     list_corrections,
@@ -22,13 +42,87 @@ from .db import apply_migrations, connect
 from .ingest import ArchiveSecurityError
 from .memory import cast_at
 from .models import LayoutType, SourceKind, SpanType
-from .queue import schedule_lookahead
+from .queue import enqueue_job, recover_expired_leases, schedule_lookahead
 from .service import get_or_compile_chapter, import_novel_file
-from .worker import EventBroker, compile_and_patch_chapter
-from .ask import AskAnswerProvider, GroqAskProvider, ask_story, build_previously
-from .attribution.providers import get_api_key
+from .worker import EventBroker, compile_and_patch_chapter, run_one_job
+
+log = logging.getLogger("panelprose")
 
 DEFAULT_DB_PATH = Path(os.environ.get("PANELPROSE_DB", "panelprose.db"))
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def configured_providers(local_only: bool) -> list:
+    """Providers in fallback order: Groq, then Gemini (cloud), then Ollama (local, opt-in)."""
+    providers: list = []
+    if not local_only:
+        if get_api_key("groq"):
+            providers.append(GroqProvider())
+        if get_api_key("gemini"):
+            providers.append(GeminiProvider())
+    ollama_model = os.environ.get("PANELPROSE_OLLAMA_MODEL")
+    if ollama_model:
+        providers.append(OllamaProvider(default_model=ollama_model))
+    return providers
+
+
+def build_provider_chain(local_only: bool) -> FallbackProviderChain | None:
+    providers = configured_providers(local_only)
+    if not providers:
+        return None
+    return FallbackProviderChain(providers, local_only=local_only)
+
+
+class EnrichmentWorker:
+    """One background thread that drains the SQLite job queue (rules-only when no model)."""
+
+    def __init__(self, app: FastAPI, poll_s: float = 0.5) -> None:
+        self._app = app
+        self._poll_s = poll_s
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="panelprose-worker", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+    def _loop(self) -> None:
+        conn = connect(self._app.state.db_path)
+        try:
+            while not self._stop.is_set():
+                try:
+                    with conn:
+                        recover_expired_leases(conn)
+                    job = run_one_job(
+                        conn,
+                        provider_chain=build_provider_chain(self._app.state.local_only),
+                        broker=self._app.state.broker,
+                    )
+                except Exception:  # a failed job is re-queued by fail_job; keep draining
+                    log.exception("enrichment job failed")
+                    job = None
+                if job is None:
+                    self._stop.wait(self._poll_s)
+        finally:
+            conn.close()
 
 ALLOWED_HOSTS = {
     "127.0.0.1:8000",
@@ -248,6 +342,22 @@ class AskResponseDTO(BaseModel):
     dropped_sentences: int
 
 
+class ProviderInfoDTO(BaseModel):
+    name: str
+    locality: Literal["cloud", "local", "replay"]
+
+
+class EngineStatusDTO(BaseModel):
+    worker_running: bool
+    local_only: bool
+    providers: list[ProviderInfoDTO]
+    queued_jobs: int
+    running_jobs: int
+
+
+class SettingsUpdateDTO(BaseModel):
+    local_only: bool
+
 
 def _utf16_to_codepoint_index(text: str, utf16_offset: int) -> int:
     u16 = 0
@@ -261,12 +371,29 @@ def _utf16_to_codepoint_index(text: str, utf16_offset: int) -> int:
 def create_app(
     db_path: Path | None = None,
     ask_provider: AskAnswerProvider | None = None,
+    *,
+    start_worker: bool = False,
+    local_only: bool | None = None,
 ) -> FastAPI:
     resolved_db = db_path or DEFAULT_DB_PATH
-    app = FastAPI(title="PanelProse Engine", version="0.5.0")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if start_worker:
+            app.state.worker.start()
+        try:
+            yield
+        finally:
+            app.state.worker.stop()
+
+    app = FastAPI(title="PanelProse Engine", version="0.6.0", lifespan=lifespan)
     app.state.db_path = resolved_db
     app.state.broker = EventBroker()
     app.state.ask_provider = ask_provider
+    app.state.local_only = (
+        _env_flag("PANELPROSE_LOCAL_ONLY", False) if local_only is None else local_only
+    )
+    app.state.worker = EnrichmentWorker(app)
 
 
     conn = connect(resolved_db)
@@ -297,6 +424,35 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    def _status() -> EngineStatusDTO:
+        conn = get_db()
+        try:
+            counts = {
+                str(r["state"]): int(r["c"])
+                for r in conn.execute("SELECT state, COUNT(*) AS c FROM job GROUP BY state")
+            }
+        finally:
+            conn.close()
+        return EngineStatusDTO(
+            worker_running=app.state.worker.running,
+            local_only=app.state.local_only,
+            providers=[
+                ProviderInfoDTO(name=p.name, locality=p.locality)
+                for p in configured_providers(app.state.local_only)
+            ],
+            queued_jobs=counts.get("queued", 0),
+            running_jobs=counts.get("running", 0),
+        )
+
+    @app.get("/status", response_model=EngineStatusDTO)
+    def engine_status() -> EngineStatusDTO:
+        return _status()
+
+    @app.put("/settings", response_model=EngineStatusDTO)
+    def update_settings(body: SettingsUpdateDTO) -> EngineStatusDTO:
+        app.state.local_only = body.local_only
+        return _status()
 
     @app.get("/novels", response_model=list[NovelSummaryDTO])
     def list_novels() -> list[NovelSummaryDTO]:
@@ -375,6 +531,17 @@ def create_app(
                     current_ordinal=ordinal,
                     total_chapters=int(doc["total_chapters"]),
                 )
+                # A model became available after this chapter was enriched by rules only:
+                # run it again so the reader gets the upgrade.
+                if doc.get("enrichment_tier") == "rules" and configured_providers(app.state.local_only):
+                    enqueue_job(
+                        conn,
+                        dedupe_key=f"enrich:{novel_id}:{ordinal}",
+                        kind="enrich",
+                        payload={"novel_id": novel_id, "ordinal": ordinal},
+                        priority=0,
+                        requeue_done=True,
+                    )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         finally:
@@ -739,4 +906,4 @@ def create_app(
 
     return app
 
-app = create_app()
+app = create_app(start_worker=_env_flag("PANELPROSE_WORKER", True))

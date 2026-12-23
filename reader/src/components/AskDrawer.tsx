@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import type { components } from "../lib/api-types";
+import { Drawer } from "./Drawer";
+import { IconLock } from "./Icons";
 
 type AskResponse = components["schemas"]["AskResponseDTO"];
 
@@ -12,6 +14,8 @@ interface Props {
   novelId: number;
   atPosition: number;
   positionLabel: string;
+  suggestedNames: string[];
+  localOnly: boolean;
   onJumpToBlock: (chapterOrdinal: number, blockId: number) => void;
 }
 
@@ -22,37 +26,30 @@ export function AskDrawer({
   novelId,
   atPosition,
   positionLabel,
+  suggestedNames,
+  localOnly,
   onJumpToBlock,
 }: Props) {
   const [question, setQuestion] = useState("");
-  const [localOnly, setLocalOnly] = useState(false);
+  const [asked, setAsked] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<"ask" | "previously">("ask");
   const [result, setResult] = useState<AskResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  if (!open) return null;
+  const passageById = new Map((result?.passages ?? []).map((p) => [p.block_id, p]));
 
-  const passageById = new Map(
-    (result?.passages ?? []).map((p) => [p.block_id, p])
-  );
-
-  const submitAsk = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = question.trim();
-    if (!q) return;
+  const runAsk = async (q: string) => {
+    if (!q.trim()) return;
     setLoading(true);
     setErr(null);
     setMode("ask");
+    setAsked(q.trim());
     try {
       const res = await fetch(`${apiBase}/novels/${novelId}/ask`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question: q,
-          at: atPosition,
-          local_only: localOnly,
-        }),
+        body: JSON.stringify({ question: q.trim(), at: atPosition, local_only: localOnly }),
       });
       if (!res.ok) {
         setErr("Could not query the story right now.");
@@ -60,7 +57,7 @@ export function AskDrawer({
       }
       setResult(await res.json());
     } catch {
-      setErr("Engine unreachable.");
+      setErr("The engine is unreachable.");
     } finally {
       setLoading(false);
     }
@@ -70,103 +67,121 @@ export function AskDrawer({
     setLoading(true);
     setErr(null);
     setMode("previously");
+    setAsked(null);
     try {
       const res = await fetch(
         `${apiBase}/novels/${novelId}/previously?at=${atPosition}&local_only=${localOnly}`
       );
       if (!res.ok) {
-        setErr("Could not build recap.");
+        setErr("Could not build a recap.");
         return;
       }
       setResult(await res.json());
     } catch {
-      setErr("Engine unreachable.");
+      setErr("The engine is unreachable.");
     } finally {
       setLoading(false);
     }
   };
 
+  const suggestions = [
+    ...suggestedNames.slice(0, 3).map((n) => `Who is ${n}?`),
+    "What just happened?",
+  ];
+
   return (
-    <aside
-      aria-label="Ask the Story So Far"
-      data-testid="ask-drawer"
-      className="fixed inset-y-0 right-0 z-30 flex w-full max-w-md flex-col border-l border-[var(--pp-border)] bg-[var(--pp-bg)] shadow-2xl"
-    >
-      <div className="flex items-center justify-between border-b border-[var(--pp-border)] px-4 py-3">
-        <div>
-          <h2 className="text-sm font-semibold">Ask the Story So Far</h2>
-          <p className="text-[11px] text-[var(--pp-muted)]">
-            Spoiler-locked · {positionLabel}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded px-2 py-1 text-xs text-[var(--pp-muted)] hover:text-[var(--pp-fg)]"
-          aria-label="Close Ask drawer"
-        >
-          ✕
-        </button>
-      </div>
-
-      <div className="border-b border-[var(--pp-border)] px-4 py-3">
-        <form onSubmit={submitAsk} className="flex gap-2">
-          <input
-            type="text"
-            data-testid="ask-input"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="e.g. Who is Orsk? Why did they leave?"
-            className="flex-1 rounded border border-[var(--pp-border)] bg-transparent px-2.5 py-1.5 text-xs text-[var(--pp-fg)]"
-          />
-          <button
-            type="submit"
-            data-testid="ask-submit-btn"
-            disabled={loading}
-            className="rounded border border-[var(--pp-border-strong)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--pp-dialogue-bg)] disabled:opacity-50"
+    <Drawer
+      open={open}
+      onClose={onClose}
+      ariaLabel="Ask the Story So Far"
+      testId="ask-drawer"
+      title="Ask the story so far"
+      subtitle={
+        <span className="inline-flex items-center gap-1.5">
+          <IconLock size={12} /> Spoiler-locked · {positionLabel}
+        </span>
+      }
+      toolbar={
+        <div className="space-y-2.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runAsk(question);
+            }}
+            className="flex gap-2"
           >
-            {loading && mode === "ask" ? "…" : "Ask"}
-          </button>
-        </form>
-
-        <div className="mt-2.5 flex items-center justify-between text-[11px] text-[var(--pp-muted)]">
-          <button
-            type="button"
-            data-testid="previously-btn"
-            disabled={loading}
-            onClick={fetchPreviously}
-            className="rounded border border-[var(--pp-border)] px-2.5 py-1 text-[var(--pp-fg)] hover:border-[var(--pp-border-strong)]"
-          >
-            {loading && mode === "previously" ? "Building…" : "Previously (3-line recap)"}
-          </button>
-
-          <label className="inline-flex cursor-pointer items-center gap-1.5">
             <input
-              type="checkbox"
-              checked={localOnly}
-              onChange={(e) => setLocalOnly(e.target.checked)}
-              className="accent-sky-400"
+              type="text"
+              data-testid="ask-input"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="Who is Orsk? Why did they leave?"
+              className="pp-focusable flex-1 rounded-lg border border-[var(--pp-border)] bg-[var(--pp-surface)] px-3 py-2 text-[13px] outline-none placeholder:text-[var(--pp-muted)] focus:border-[var(--pp-border-strong)]"
             />
-            <span>Local-only</span>
-          </label>
+            <button
+              type="submit"
+              data-testid="ask-submit-btn"
+              disabled={loading}
+              className="pp-focusable rounded-lg bg-[var(--pp-accent)] px-4 py-2 text-[13px] font-semibold text-[var(--pp-accent-fg)] disabled:opacity-50"
+            >
+              {loading && mode === "ask" ? "…" : "Ask"}
+            </button>
+          </form>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="previously-btn"
+              disabled={loading}
+              onClick={fetchPreviously}
+              className="pp-focusable rounded-full border border-[var(--pp-accent)]/50 bg-[var(--pp-accent-soft)] px-3 py-1 text-[12px] font-medium text-[var(--pp-fg)]"
+            >
+              {loading && mode === "previously" ? "Building recap…" : "✦ Previously…"}
+            </button>
+            {suggestions.map((s) => (
+              <button
+                key={s}
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  setQuestion(s);
+                  void runAsk(s);
+                }}
+                className="pp-focusable rounded-full border border-[var(--pp-border)] px-3 py-1 text-[12px] text-[var(--pp-muted)] hover:border-[var(--pp-border-strong)] hover:text-[var(--pp-fg)]"
+              >
+                {s}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      }
+    >
+      <div className="space-y-4 text-[13px]">
+        {err && <p className="text-red-500">{err}</p>}
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-xs">
-        {err && <p className="text-red-400">{err}</p>}
+        {loading && (
+          <div className="space-y-2" aria-label="Loading">
+            {[80, 95, 60].map((w) => (
+              <div key={w} className="h-3 animate-pulse rounded bg-[var(--pp-surface-2)]" style={{ width: `${w}%` }} />
+            ))}
+          </div>
+        )}
 
-        {result && (
+        {!loading && !result && !err && (
+          <div className="rounded-xl border border-dashed border-[var(--pp-border)] px-4 py-6 text-center text-[var(--pp-muted)]">
+            Answers come only from lines you have already read, with a link to each one.
+          </div>
+        )}
+
+        {!loading && result && (
           <>
+            {asked && <div className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-[var(--pp-surface-2)] px-3.5 py-2">{asked}</div>}
             {result.sentences.length > 0 ? (
-              <div className="space-y-2.5" data-testid="ask-answer-list">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pp-muted)]">
-                  {mode === "previously" ? "Previously" : "Verified Answer"}
+              <div className="space-y-2" data-testid="ask-answer-list">
+                <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-[var(--pp-muted)]">
+                  {mode === "previously" ? "Previously" : "Verified answer"}
                 </div>
                 {result.sentences.map((s, idx) => (
-                  <p
-                    key={idx}
-                    className="rounded-lg border border-[var(--pp-border)] bg-[var(--pp-dialogue-bg)] p-3 leading-relaxed text-[var(--pp-fg)]"
-                  >
+                  <p key={idx} className="rounded-xl border border-[var(--pp-border)] bg-[var(--pp-surface)] p-3 font-serif text-[14px] leading-relaxed">
                     <span>{s.text}</span>{" "}
                     {s.block_ids.map((bid) => {
                       const p = passageById.get(bid);
@@ -177,7 +192,12 @@ export function AskDrawer({
                           type="button"
                           data-testid={`cite-${bid}`}
                           onClick={() => onJumpToBlock(chOrd, bid)}
-                          className="ml-1 inline-flex rounded border border-sky-400/50 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-400 hover:bg-sky-500/20"
+                          className="ml-1 inline-flex rounded-md border px-1.5 py-0.5 align-middle font-mono text-[10px]"
+                          style={{
+                            borderColor: "color-mix(in srgb, var(--pp-xray) 45%, transparent)",
+                            background: "var(--pp-xray-soft)",
+                            color: "var(--pp-xray)",
+                          }}
                         >
                           Ch {chOrd + 1}
                         </button>
@@ -187,34 +207,27 @@ export function AskDrawer({
                 ))}
               </div>
             ) : (
-              <div
-                data-testid="ask-passages-only-banner"
-                className="rounded border border-[var(--pp-border)] px-3 py-2 text-[var(--pp-muted)]"
-              >
+              <div data-testid="ask-passages-only-banner" className="rounded-lg border border-[var(--pp-border)] px-3 py-2 text-[var(--pp-muted)]">
                 {result.passages.length > 0
-                  ? "Showing verified passages from the text read so far."
-                  : "No matching passages found up to your current reading position."}
+                  ? "No model answer, so here are the matching passages from what you have read."
+                  : "Nothing matching up to your current reading position."}
               </div>
             )}
 
             {result.passages.length > 0 && (
               <div className="space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pp-muted)]">
-                  Supporting Passages
-                </div>
+                <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-[var(--pp-muted)]">Supporting passages</div>
                 {result.passages.map((p) => (
                   <button
                     key={p.block_id}
                     type="button"
                     onClick={() => onJumpToBlock(p.chapter_ordinal, p.block_id)}
-                    className="block w-full rounded border border-[var(--pp-border)] p-2.5 text-left hover:border-[var(--pp-border-strong)]"
+                    className="pp-focusable block w-full rounded-xl border border-[var(--pp-border)] p-3 text-left hover:border-[var(--pp-border-strong)]"
                   >
                     <div className="mb-1 font-mono text-[10px] text-[var(--pp-muted)]">
                       Chapter {p.chapter_ordinal + 1} · Line {p.block_ordinal + 1}
                     </div>
-                    <div className="leading-relaxed text-[var(--pp-fg)]">
-                      {p.text}
-                    </div>
+                    <div className="font-serif leading-relaxed">{p.text}</div>
                   </button>
                 ))}
               </div>
@@ -222,6 +235,6 @@ export function AskDrawer({
           </>
         )}
       </div>
-    </aside>
+    </Drawer>
   );
 }

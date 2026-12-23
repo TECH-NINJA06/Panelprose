@@ -1,54 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import type { components } from "../lib/api-types";
 import type { BlockDTO } from "../lib/integrity";
 import { spansMatchCanonicalText } from "../lib/integrity";
-import {
-  colorForName,
-  HUE_SLOTS,
-  initialsForName,
-  type ThemeMode,
-} from "../lib/theme";
+import { parseSystemRows } from "../lib/panelLayout";
+import { resolveSpeaker } from "../lib/speakers";
 import { CorrectionPopover } from "./CorrectionPopover";
-import { XrayPopover, type SpanInspect } from "./XrayPopover";
-
-type CastMember = components["schemas"]["CastMemberDTO"];
-type ChapterPatch = components["schemas"]["ChapterPatchDTO"];
+import { Crest } from "./Crest";
+import { SfxText, SpanText, type RenderCtx } from "./SpanText";
+import { XrayPopover } from "./XrayPopover";
 
 interface Props {
   block: BlockDTO;
-  theme: ThemeMode;
+  ctx: RenderCtx;
   prevWasExchange: boolean;
   highlighted?: boolean;
-  xrayActive?: boolean;
-  inspectBySpan?: Map<string, SpanInspect>;
-  novelId?: number;
-  chapterId?: number;
-  castMembers?: CastMember[];
-  castByMemberId?: Map<number, CastMember>;
-  apiBase?: string;
-  onPinXray?: () => void;
-  onGoldSaved?: (total: number) => void;
-  onCorrectionApplied?: (patch: ChapterPatch) => void;
 }
 
-export function BlockRenderer({
-  block,
-  theme,
-  prevWasExchange,
-  highlighted = false,
-  xrayActive = false,
-  inspectBySpan,
-  novelId,
-  chapterId,
-  castMembers = [],
-  castByMemberId,
-  apiBase = "http://127.0.0.1:8000",
-  onPinXray,
-  onGoldSaved,
-  onCorrectionApplied,
-}: Props) {
+/** Calm Mode: comfortable prose with speaker labels, in the book's own order. */
+export function BlockRenderer({ block, ctx, prevWasExchange, highlighted = false }: Props) {
   const [openSpanIdx, setOpenSpanIdx] = useState<number | null>(null);
   const [correctOpen, setCorrectOpen] = useState(false);
 
@@ -57,16 +27,11 @@ export function BlockRenderer({
     "data-ordinal": block.ordinal,
     "data-testid": `block-${block.block_id}`,
   };
-  const highlightClass = highlighted
-    ? "ring-2 ring-amber-400/70 transition-shadow duration-500"
-    : "";
+  const hl = highlighted ? "rounded-md ring-2 ring-[var(--pp-accent)] ring-offset-4 ring-offset-[var(--pp-bg)] transition-shadow duration-500" : "";
 
   if (!spansMatchCanonicalText(block)) {
     return (
-      <p
-        {...wrapperAttrs}
-        className={`mb-5 leading-[1.78] text-[var(--pp-fg)] ${highlightClass}`}
-      >
+      <p {...wrapperAttrs} data-text-root className={`mb-[1.1em] ${hl}`}>
         {block.text}
       </p>
     );
@@ -78,25 +43,39 @@ export function BlockRenderer({
         {...wrapperAttrs}
         role="separator"
         aria-label="Scene break"
-        className="my-10 flex items-center justify-center gap-4 text-xs tracking-[0.4em] text-[var(--pp-muted)] select-none"
+        className="my-[2.4em] flex select-none items-center justify-center gap-5 text-[var(--pp-muted)]"
       >
-        <span className="h-px w-16 bg-[var(--pp-border)]" />
-        <span>{block.text}</span>
-        <span className="h-px w-16 bg-[var(--pp-border)]" />
+        <span className="h-px w-20 bg-gradient-to-r from-transparent to-[var(--pp-border-strong)]" />
+        <span data-text-root className="font-sans text-xs tracking-[0.5em]">
+          {block.text}
+        </span>
+        <span className="h-px w-20 bg-gradient-to-l from-transparent to-[var(--pp-border-strong)]" />
       </div>
     );
   }
 
   if (block.layout === "system_panel") {
+    const rows = parseSystemRows(block.text);
     return (
       <div
         {...wrapperAttrs}
-        className={`my-6 rounded-lg border border-[var(--pp-sys-border)] bg-[var(--pp-sys-bg)] px-4 py-3 font-mono text-sm leading-relaxed text-[var(--pp-sys-fg)] shadow-sm ${highlightClass}`}
+        className={`pp-system my-[1.6em] rounded-lg px-5 py-4 font-mono text-[0.82em] leading-relaxed text-[var(--pp-sys-fg)] ${hl}`}
       >
-        <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--pp-muted)]">
-          System Notice
+        <div className="mb-2 flex items-center gap-2 font-sans text-[10px] font-bold uppercase tracking-[0.22em] opacity-80">
+          <span className="inline-block h-1.5 w-1.5 rotate-45 bg-current" /> System
         </div>
-        <div>{block.text}</div>
+        {rows ? (
+          <dl data-text-root className="grid grid-cols-[minmax(110px,auto)_1fr] gap-x-5 gap-y-1">
+            {rows.map((row, idx) => (
+              <div key={idx} className="contents">
+                <dt className="opacity-70">{row.key}</dt>
+                <dd className="font-semibold">{row.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <div data-text-root>{block.text}</div>
+        )}
       </div>
     );
   }
@@ -105,20 +84,22 @@ export function BlockRenderer({
     return (
       <div
         {...wrapperAttrs}
-        className={`my-6 rounded-md border border-[var(--pp-border)] bg-[var(--pp-letter-bg)] px-6 py-5 font-serif italic leading-[1.8] text-[var(--pp-fg)] ${highlightClass}`}
+        className={`pp-letter my-[1.8em] rounded-sm px-7 py-6 italic leading-[1.9] ${hl}`}
       >
-        {block.text}
+        <p data-text-root>{block.text}</p>
       </div>
     );
   }
 
   if (block.layout === "beat") {
+    // Calm Mode keeps beats calm: a little air and weight, no theatre
     return (
       <p
         {...wrapperAttrs}
-        className={`my-12 text-center text-xl font-semibold tracking-tight leading-snug text-[var(--pp-fg)] ${highlightClass}`}
+        data-text-root
+        className={`my-[1.8em] text-center text-[1.08em] font-semibold italic ${hl}`}
       >
-        {block.text}
+        <SfxText text={block.text} wholeBlock />
       </p>
     );
   }
@@ -127,7 +108,8 @@ export function BlockRenderer({
     return (
       <p
         {...wrapperAttrs}
-        className={`mb-5 border-l-2 border-dashed border-[var(--pp-border)] pl-4 italic leading-[1.78] text-[var(--pp-fg)] ${highlightClass}`}
+        data-text-root
+        className={`mb-[1.1em] border-l-2 border-dashed border-[var(--pp-border-strong)] pl-4 italic ${hl}`}
       >
         {block.text}
       </p>
@@ -136,131 +118,69 @@ export function BlockRenderer({
 
   if (block.layout === "exchange") {
     const firstSpeech = block.spans.find((s) => s.type === "speech");
-    const matchedMember =
-      firstSpeech?.speaker != null
-        ? castByMemberId?.get(firstSpeech.speaker)
-        : undefined;
-    const speakerLabel =
-      matchedMember?.display_name ?? firstSpeech?.explicit_name ?? null;
-    const accent = matchedMember
-      ? HUE_SLOTS[theme][matchedMember.hue_slot]
-      : colorForName(speakerLabel, theme);
-    const initials =
-      matchedMember?.initials ??
-      (speakerLabel ? initialsForName(speakerLabel) : "");
-    const gapClass = prevWasExchange ? "mt-2" : "mt-5";
-
+    const speaker = resolveSpeaker(firstSpeech, ctx.cast, ctx.theme);
     const activeInspect =
-      openSpanIdx !== null
-        ? inspectBySpan?.get(`${block.block_id}:${openSpanIdx}`)
-        : undefined;
-
-    const canEditSpeaker =
-      novelId !== undefined &&
-      chapterId !== undefined &&
-      firstSpeech !== undefined &&
-      onCorrectionApplied !== undefined;
+      openSpanIdx !== null ? ctx.inspectBySpan.get(`${block.block_id}:${openSpanIdx}`) : undefined;
+    const showLabel = speaker && !firstSpeech?.continues_previous;
 
     return (
       <div
         {...wrapperAttrs}
-        className={`group ${gapClass} mb-2 rounded-r-lg border-l-[3px] bg-[var(--pp-dialogue-bg)] px-4 py-2.5 ${highlightClass}`}
-        style={{ borderLeftColor: accent ?? "var(--pp-border-strong)" }}
+        className={`group pp-calm-dialogue ${prevWasExchange ? "mt-[0.5em]" : "mt-[1.3em]"} mb-[0.6em] rounded-r-lg bg-[var(--pp-dialogue-bg)] py-2.5 pl-4 pr-3 ${hl}`}
+        style={{ "--pp-speaker": speaker?.accent ?? undefined } as React.CSSProperties}
       >
-        {speakerLabel && !firstSpeech?.continues_previous ? (
-          <div className="mb-1 flex items-center gap-2 text-xs font-semibold tracking-wide">
-            <button
-              type="button"
-              disabled={!canEditSpeaker}
-              onClick={() => setCorrectOpen((v) => !v)}
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded pr-1 hover:bg-[var(--pp-border)]/40 disabled:hover:bg-transparent"
-              title={canEditSpeaker ? "Click to reassign speaker" : undefined}
-            >
-              <span
-                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-                style={{
-                  border: `1px solid ${accent ?? "var(--pp-border-strong)"}`,
-                  color: accent ?? "var(--pp-fg)",
-                }}
-              >
-                {initials}
-              </span>
-              <span style={{ color: accent ?? "var(--pp-fg)" }}>
-                {speakerLabel}
-              </span>
-              {firstSpeech?.source === "user" && (
-                <span className="text-[10px] font-normal text-[var(--pp-muted)]">
-                  (edited)
-                </span>
-              )}
-            </button>
-          </div>
+        {showLabel ? (
+          <button
+            type="button"
+            onClick={() => setCorrectOpen((v) => !v)}
+            className="pp-focusable mb-1 inline-flex items-center gap-2 rounded-md pr-1.5 font-sans text-[12.5px] font-semibold tracking-wide hover:bg-[var(--pp-border)]/50"
+            title="Click to reassign speaker"
+          >
+            <Crest initials={speaker.initials} color={speaker.accent} seed={speaker.key} size={20} />
+            <span className="pp-speaker-name" style={{ color: speaker.accent ?? undefined }}>
+              {speaker.label}
+            </span>
+            {firstSpeech?.source === "user" && (
+              <span className="text-[10px] font-normal text-[var(--pp-muted)]">(edited)</span>
+            )}
+          </button>
         ) : (
-          canEditSpeaker && (
+          firstSpeech && (
             <button
               type="button"
               onClick={() => setCorrectOpen((v) => !v)}
-              className="mb-0.5 hidden text-[10px] text-[var(--pp-muted)] hover:text-[var(--pp-fg)] group-hover:inline-block"
+              className="mb-0.5 hidden font-sans text-[11px] text-[var(--pp-muted)] hover:text-[var(--pp-fg)] group-hover:inline-block"
             >
               + Assign speaker
             </button>
           )
         )}
 
-        <p className="leading-[1.75] text-[var(--pp-fg)]">
-          {block.spans.map((sp, i) => {
-            const slice = block.text.slice(sp.start, sp.end);
-            if (sp.type === "speech") {
-              const info = inspectBySpan?.get(`${block.block_id}:${i}`);
-              return (
-                <span key={i} className="font-normal text-[var(--pp-fg)]">
-                  {xrayActive && info && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onPinXray?.();
-                        setOpenSpanIdx((prev) => (prev === i ? null : i));
-                      }}
-                      className="mr-1.5 inline-flex items-center rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 align-middle font-mono text-[10px] text-amber-400 hover:bg-amber-500/25"
-                      title={info.reason}
-                    >
-                      q{info.q_id} · {info.source} · {info.score.toFixed(2)}
-                    </button>
-                  )}
-                  {slice}
-                </span>
-              );
-            }
-            return (
-              <span key={i} className="text-[var(--pp-muted)]">
-                {slice}
-              </span>
-            );
-          })}
+        <p data-text-root>
+          <SpanText block={block} ctx={ctx} onBadge={(i) => setOpenSpanIdx((p) => (p === i ? null : i))} />
         </p>
 
-        {correctOpen && canEditSpeaker && (
+        {correctOpen && firstSpeech && (
           <CorrectionPopover
-            apiBase={apiBase}
-            novelId={novelId}
-            chapterId={chapterId}
+            apiBase={ctx.apiBase}
+            novelId={ctx.novelId}
+            chapterId={ctx.chapterId}
             blockId={block.block_id}
             utf16Start={firstSpeech.start}
             utf16End={firstSpeech.end}
-            currentLabel={speakerLabel}
-            castMembers={castMembers}
-            theme={theme}
-            onApplied={onCorrectionApplied}
+            currentLabel={speaker?.label ?? null}
+            castMembers={ctx.castMembers}
+            theme={ctx.theme}
+            onApplied={ctx.onCorrectionApplied}
             onClose={() => setCorrectOpen(false)}
           />
         )}
-
-        {activeInspect && chapterId !== undefined && (
+        {activeInspect && (
           <XrayPopover
             item={activeInspect}
-            chapterId={chapterId}
-            apiBase={apiBase}
-            onSaved={(total) => onGoldSaved?.(total)}
+            chapterId={ctx.chapterId}
+            apiBase={ctx.apiBase}
+            onSaved={ctx.onGoldSaved}
             onClose={() => setOpenSpanIdx(null)}
           />
         )}
@@ -271,23 +191,19 @@ export function BlockRenderer({
   if (block.display_breaks.length > 0) {
     const points = [0, ...block.display_breaks, block.text.length];
     return (
-      <div
-        {...wrapperAttrs}
-        className={`mb-5 space-y-3.5 leading-[1.78] text-[var(--pp-fg)] ${highlightClass}`}
-      >
+      <div {...wrapperAttrs} data-text-root className={`mb-[1.1em] space-y-[0.75em] ${hl}`}>
         {points.slice(0, -1).map((start, idx) => (
-          <p key={idx}>{block.text.slice(start, points[idx + 1])}</p>
+          <p key={idx}>
+            <SfxText text={block.text.slice(start, points[idx + 1])} />
+          </p>
         ))}
       </div>
     );
   }
 
   return (
-    <p
-      {...wrapperAttrs}
-      className={`mb-5 leading-[1.78] text-[var(--pp-fg)] ${highlightClass}`}
-    >
-      {block.text}
+    <p {...wrapperAttrs} data-text-root className={`mb-[1.1em] ${hl}`}>
+      <SfxText text={block.text} />
     </p>
   );
 }

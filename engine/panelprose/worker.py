@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import queue as stdlib_queue
+import re
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from .attribution.ladder import (
 from .attribution.providers import FallbackProviderChain
 from .corrections import apply_corrections_to_blocks
 from .memory import (
+    add_fact,
     build_candidates_at,
     cast_at,
     create_character,
@@ -26,7 +28,14 @@ from .models import RawBlock
 from .offsets import to_utf16_block
 from .queue import JobRow, claim_next_job, complete_job, fail_job
 from .rules import run_deterministic_rules
-from .service import compute_display_breaks
+from .service import compute_display_breaks, scenes_to_json
+from .staging import (
+    STAGING_VERSION,
+    apply_beats,
+    rule_beat_ordinals,
+    rule_scenes,
+    stage_letters,
+)
 
 SCHEMA_VERSION = "v2.1"
 
@@ -178,6 +187,71 @@ def _persist_new_character_names(
         existing_cf.add(clean.casefold())
 
 
+_REVEAL_RE = re.compile(
+    r"\b([A-Z][\w'\-]+(?:\s+[A-Z][\w'\-]+)?)\s+(?:was|is|had been)\s+"
+    r"(?:none other than|really|actually|secretly|in truth|in fact)\s+"
+    r"([A-Z][\w'\-]+(?:\s+[A-Z][\w'\-]+)?)"
+)
+
+
+def _persist_rule_reveals(
+    conn: sqlite3.Connection,
+    *,
+    novel_id: int,
+    chapter_ordinal: int,
+    block_id_by_ord: dict[int, int],
+    block_text_by_ord: dict[int, str],
+) -> None:
+    """Join two known characters only on explicit reveal phrasing ("X was none other than Y").
+
+    Both names must already be known at the reveal line; anything weaker stays unjoined,
+    because a missed join is untidy but a false one spoils the book.
+    """
+    for blk_ord in sorted(block_text_by_ord):
+        text = block_text_by_ord[blk_ord]
+        for m in _REVEAL_RE.finditer(text):
+            pos = make_position(chapter_ordinal, blk_ord)
+            ids = []
+            for name in (m.group(1), m.group(2)):
+                row = conn.execute(
+                    """
+                    SELECT f.character_id FROM character_fact f
+                    JOIN character c ON c.id = f.character_id
+                    WHERE c.novel_id = ? AND f.kind IN ('name', 'alias')
+                      AND f.value = ? COLLATE NOCASE AND f.known_at <= ?
+                    ORDER BY f.known_at ASC LIMIT 1
+                    """,
+                    (novel_id, name.strip(), pos),
+                ).fetchone()
+                ids.append(int(row["character_id"]) if row else None)
+            src, dst = ids
+            if src is None or dst is None or src == dst:
+                continue
+            exists = conn.execute(
+                """
+                SELECT 1 FROM character_fact
+                WHERE kind = 'same_as' AND (
+                    (character_id = ? AND target_character_id = ?)
+                    OR (character_id = ? AND target_character_id = ?)
+                )
+                """,
+                (src, dst, dst, src),
+            ).fetchone()
+            if exists:
+                continue
+            add_fact(
+                conn,
+                character_id=src,
+                kind="same_as",
+                value=m.group(2).strip(),
+                known_at=pos,
+                evidence_block=block_id_by_ord[blk_ord],
+                evidence_text=m.group(0),
+                source="rule",
+                target_character_id=dst,
+            )
+
+
 def compile_and_patch_chapter(
     conn: sqlite3.Connection,
     *,
@@ -297,6 +371,18 @@ def compile_and_patch_chapter(
             block_text_by_ord=block_text_by_ord,
             discovered=discovered,
         )
+        _persist_rule_reveals(
+            conn,
+            novel_id=novel_id,
+            chapter_ordinal=ordinal,
+            block_id_by_ord=block_id_by_ord,
+            block_text_by_ord=block_text_by_ord,
+        )
+
+    # Zero-model staging fallback: letters always; beats and moods only when the model gave none
+    staged_blocks = stage_letters(report.blocks)
+    if not report.beats:
+        staged_blocks = apply_beats(staged_blocks, rule_beat_ordinals(staged_blocks))
 
     # Overlay attached text-anchored user corrections (never overwritten)
     final_blocks, _ = apply_corrections_to_blocks(
@@ -304,7 +390,7 @@ def compile_and_patch_chapter(
         novel_id=novel_id,
         canonical_text=canonical,
         block_ranges=block_ranges,
-        blocks=report.blocks,
+        blocks=staged_blocks,
     )
 
     # Resolve speaker display names strictly at each block's position (never from future reveals)
@@ -358,14 +444,7 @@ def compile_and_patch_chapter(
             "place_quote": sc.place_quote or "",
         }
         for sc in report.scenes
-    ] or [
-        {
-            "first_block": utf16_blocks[0]["block_id"] if utf16_blocks else 0,
-            "last_block": utf16_blocks[-1]["block_id"] if utf16_blocks else 0,
-            "mood": "neutral",
-            "place_quote": "",
-        }
-    ]
+    ] or scenes_to_json(rule_scenes(staged_blocks), block_id_by_ord)
 
     doc = {
         "novel_id": novel_id,
@@ -375,6 +454,7 @@ def compile_and_patch_chapter(
         "title": str(ch_row["title"]),
         "version": new_version,
         "enrichment_tier": tier,
+        "staging": STAGING_VERSION,
         "text_sha256": text_sha,
         "scenes": scenes_json,
         "blocks": utf16_blocks,

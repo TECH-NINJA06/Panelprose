@@ -235,4 +235,8 @@ def run_deterministic_rules(
         else:
             state = QuoteState()
 
-    return results
+    # Carry the source heading hint through so staging never treats a title as a beat.
+    return [
+        ann.model_copy(update={"is_heading": True}) if raw.is_heading else ann
+        for ann, raw in zip(results, blocks)
+    ]

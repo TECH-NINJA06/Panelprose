@@ -1,6 +1,7 @@
 "use client";
 
 import type { components } from "./api-types";
+import type { CastIndex } from "./speakers";
 
 export type BlockDTO = components["schemas"]["BlockDTO"];
 export type CastMember = components["schemas"]["CastMemberDTO"];
@@ -79,7 +80,7 @@ export function voiceForSpeaker(
  */
 export function buildSegmentsForBlock(
   block: BlockDTO,
-  castByMemberId: Map<number, CastMember>
+  cast: CastIndex
 ): SpeechSegment[] {
   if (block.layout === "scene_cut" || !block.text.trim()) return [];
 
@@ -91,7 +92,8 @@ export function buildSegmentsForBlock(
 
     if (sp.type === "speech") {
       const member =
-        sp.speaker != null ? castByMemberId.get(sp.speaker) : undefined;
+        (sp.speaker != null ? cast.byMemberId.get(sp.speaker) : undefined) ??
+        (sp.explicit_name ? cast.byName.get(sp.explicit_name.trim().toLowerCase()) : undefined);
       const label = member?.display_name ?? sp.explicit_name ?? null;
       const voiceId = label ? voiceForSpeaker(member?.canonical_id ?? sp.speaker, label) : NARRATOR_VOICE;
       segments.push({
@@ -167,7 +169,9 @@ export function highlightBlockRange(
   if (!container) return false;
 
   // Walk text nodes inside <p> / prose content (skip speaker pills and X-ray badges)
-  const textRoot = container.querySelector("p") ?? container;
+  const textRoot = container.matches("[data-text-root]")
+    ? container
+    : container.querySelector<HTMLElement>("[data-text-root]") ?? container.querySelector("p") ?? container;
   const walker = document.createTreeWalker(textRoot, NodeFilter.SHOW_TEXT);
 
   let pos = 0;
@@ -344,14 +348,14 @@ export class CastAudioController {
   private prefetchAhead(
     blocks: BlockDTO[],
     startIdx: number,
-    castByMemberId: Map<number, CastMember>,
+    cast: CastIndex,
     speed: number
   ): void {
     // Generate 2 blocks ahead in background
     for (let offset = 1; offset <= 2; offset++) {
       const next = blocks[startIdx + offset];
       if (!next) break;
-      const segs = buildSegmentsForBlock(next, castByMemberId);
+      const segs = buildSegmentsForBlock(next, cast);
       for (const s of segs) {
         void this.getOrSynthesize(s, speed);
       }
@@ -368,7 +372,7 @@ export class CastAudioController {
   async playFrom(
     blocks: BlockDTO[],
     startIndex: number,
-    castByMemberId: Map<number, CastMember>,
+    cast: CastIndex,
     speed: number,
     callbacks: {
       onSegmentStart: (seg: SpeechSegment, blockIndex: number) => void;
@@ -384,9 +388,9 @@ export class CastAudioController {
       for (let bIdx = startIndex; bIdx < blocks.length; bIdx++) {
         if (ctrl.signal.aborted || !this.playing) break;
         const blk = blocks[bIdx];
-        this.prefetchAhead(blocks, bIdx, castByMemberId, speed);
+        this.prefetchAhead(blocks, bIdx, cast, speed);
 
-        const segs = buildSegmentsForBlock(blk, castByMemberId);
+        const segs = buildSegmentsForBlock(blk, cast);
         for (const seg of segs) {
           if (ctrl.signal.aborted || !this.playing) break;
           callbacks.onSegmentStart(seg, bIdx);

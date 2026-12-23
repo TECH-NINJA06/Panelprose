@@ -1,9 +1,13 @@
 "use client";
 
+import { Crest } from "./Crest";
+import { IconClose, IconHeadphones, IconNext, IconPause, IconPlay, IconPrev } from "./Icons";
+
 interface Props {
   isPlaying: boolean;
   speed: number;
   currentSpeaker: string | null;
+  speakerColor: string | null;
   currentBlockOrdinal: number;
   totalBlocks: number;
   onPlayPause: () => void;
@@ -13,10 +17,13 @@ interface Props {
   onSpeedChange: (speed: number) => void;
 }
 
+const SPEEDS = [0.85, 1, 1.2, 1.4];
+
 export function CastAudioBar({
   isPlaying,
   speed,
   currentSpeaker,
+  speakerColor,
   currentBlockOrdinal,
   totalBlocks,
   onPlayPause,
@@ -25,75 +32,73 @@ export function CastAudioBar({
   onNextBlock,
   onSpeedChange,
 }: Props) {
+  const pct = totalBlocks > 0 ? Math.min(100, ((currentBlockOrdinal + 1) / totalBlocks) * 100) : 0;
+  const label = currentSpeaker ?? "Cast Mode";
   return (
     <div
       role="region"
       aria-label="Cast Mode audio player"
       data-testid="cast-audio-bar"
-      className="fixed bottom-4 left-1/2 z-20 flex w-[min(92vw,540px)] -translate-x-1/2 items-center justify-between gap-3 rounded-full border border-[var(--pp-border-strong)] bg-[var(--pp-bg)]/95 px-4 py-2 text-xs shadow-xl backdrop-blur"
+      className="pp-toast fixed bottom-5 left-1/2 z-30 w-[min(94vw,600px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-[var(--pp-border-strong)] bg-[var(--pp-surface)]/95 font-sans text-[13px] shadow-2xl backdrop-blur"
     >
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={onPrevBlock}
-          className="rounded-full border border-[var(--pp-border)] px-2 py-1 text-[var(--pp-muted)] hover:text-[var(--pp-fg)]"
-          title="Previous block"
-          aria-label="Previous block"
-        >
-          ⏮
-        </button>
-        <button
-          type="button"
-          data-testid="cast-play-btn"
-          onClick={onPlayPause}
-          className="rounded-full border border-[var(--pp-border-strong)] bg-[var(--pp-dialogue-bg)] px-3 py-1 font-medium text-[var(--pp-fg)]"
-        >
-          {isPlaying ? "Pause" : "Play"}
-        </button>
-        <button
-          type="button"
-          onClick={onNextBlock}
-          className="rounded-full border border-[var(--pp-border)] px-2 py-1 text-[var(--pp-muted)] hover:text-[var(--pp-fg)]"
-          title="Next block"
-          aria-label="Next block"
-        >
-          ⏭
+      <div className="flex items-center gap-3 px-3.5 py-2.5">
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={onPrevBlock} className="pp-iconbtn" title="Previous line" aria-label="Previous line">
+            <IconPrev size={16} />
+          </button>
+          <button
+            type="button"
+            data-testid="cast-play-btn"
+            onClick={onPlayPause}
+            aria-label={isPlaying ? "Pause" : "Play"}
+            className="pp-focusable inline-flex h-10 w-10 items-center justify-center rounded-full bg-[var(--pp-accent)] text-[var(--pp-accent-fg)] shadow-md transition-transform hover:scale-105"
+          >
+            {isPlaying ? <IconPause size={16} /> : <IconPlay size={16} />}
+          </button>
+          <button type="button" onClick={onNextBlock} className="pp-iconbtn" title="Next line" aria-label="Next line">
+            <IconNext size={16} />
+          </button>
+        </div>
+
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          {currentSpeaker && currentSpeaker !== "Narrator" ? (
+            <Crest initials={currentSpeaker.slice(0, 2).toUpperCase()} color={speakerColor} seed={`name:${currentSpeaker.toLowerCase()}`} size={28} />
+          ) : (
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--pp-surface-2)] text-[var(--pp-muted)]">
+              <IconHeadphones size={14} />
+            </span>
+          )}
+          <div className="min-w-0">
+            <div data-testid="cast-speaker-label" className="truncate font-semibold" style={{ color: speakerColor ?? undefined }}>
+              {label}
+            </div>
+            <div className="text-[11px] text-[var(--pp-muted)]">
+              Line {Math.min(currentBlockOrdinal + 1, totalBlocks)} of {totalBlocks}
+            </div>
+          </div>
+        </div>
+
+        <div role="group" aria-label="Playback speed" className="hidden items-center gap-0.5 sm:flex">
+          {SPEEDS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={speed === s}
+              onClick={() => onSpeedChange(s)}
+              className={`rounded-md px-1.5 py-1 font-mono text-[11px] ${
+                speed === s ? "bg-[var(--pp-surface-2)] text-[var(--pp-fg)]" : "text-[var(--pp-muted)] hover:text-[var(--pp-fg)]"
+              }`}
+            >
+              {s}×
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={onStop} className="pp-iconbtn" aria-label="Close Cast Mode" title="Close Cast Mode">
+          <IconClose size={15} />
         </button>
       </div>
-
-      <div className="min-w-0 flex-1 truncate text-center">
-        <span
-          data-testid="cast-speaker-label"
-          className="font-medium text-[var(--pp-fg)]"
-        >
-          {currentSpeaker ?? "Cast Mode"}
-        </span>
-        <span className="ml-2 text-[11px] text-[var(--pp-muted)]">
-          {Math.min(currentBlockOrdinal + 1, totalBlocks)}/{totalBlocks}
-        </span>
-      </div>
-
-      <div className="flex items-center gap-1.5">
-        <select
-          aria-label="Playback speed"
-          value={speed}
-          onChange={(e) => onSpeedChange(Number(e.target.value))}
-          className="rounded border border-[var(--pp-border)] bg-[var(--pp-bg)] px-1.5 py-0.5 text-[11px] text-[var(--pp-fg)]"
-        >
-          <option value={0.85}>0.85×</option>
-          <option value={1}>1.0×</option>
-          <option value={1.2}>1.2×</option>
-          <option value={1.4}>1.4×</option>
-        </select>
-        <button
-          type="button"
-          onClick={onStop}
-          className="rounded-full px-1.5 py-0.5 text-[var(--pp-muted)] hover:text-[var(--pp-fg)]"
-          aria-label="Close Cast Mode"
-          title="Close Cast Mode"
-        >
-          ✕
-        </button>
+      <div className="h-[3px] bg-[var(--pp-surface-2)]">
+        <div className="h-full bg-[var(--pp-accent)] transition-[width] duration-300" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

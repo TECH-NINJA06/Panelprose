@@ -1,70 +1,43 @@
 "use client";
 
 import { useState } from "react";
-import type { components } from "../lib/api-types";
 import { spansMatchCanonicalText } from "../lib/integrity";
 import type { GutterSize, PanelItem } from "../lib/panelLayout";
-import {
-  colorForName,
-  HUE_SLOTS,
-  initialsForName,
-  type ThemeMode,
-} from "../lib/theme";
+import { resolveSpeaker } from "../lib/speakers";
+import { detectDelivery, isSfxOnlyBlock } from "../lib/staging";
 import { CorrectionPopover } from "./CorrectionPopover";
-import { XrayPopover, type SpanInspect } from "./XrayPopover";
-
-type CastMember = components["schemas"]["CastMemberDTO"];
-type ChapterPatch = components["schemas"]["ChapterPatchDTO"];
-type InspectMap = Map<string, SpanInspect>;
-type CastMemberMap = Map<number, CastMember>;
+import { Crest } from "./Crest";
+import { SfxText, SpanText, type RenderCtx } from "./SpanText";
+import { XrayPopover } from "./XrayPopover";
 
 const GUTTER_CLASS: Record<GutterSize, string> = {
   none: "mt-0",
-  tight: "mt-2",
-  normal: "mt-5",
-  wide: "mt-12",
-  scene: "mt-16",
+  tight: "mt-3",
+  normal: "mt-7",
+  wide: "mt-16",
+  scene: "mt-24",
 };
 
 interface Props {
   item: PanelItem;
-  theme: ThemeMode;
+  ctx: RenderCtx;
   highlighted?: boolean;
-  xrayActive?: boolean;
-  inspectBySpan?: InspectMap;
-  novelId?: number;
-  chapterId?: number;
-  castMembers?: CastMember[];
-  castByMemberId?: CastMemberMap;
-  apiBase?: string;
-  onPinXray?: () => void;
-  onGoldSaved?: (total: number) => void;
-  onCorrectionApplied?: (patch: ChapterPatch) => void;
 }
 
-export function PanelRenderer({
-  item,
-  theme,
-  highlighted = false,
-  xrayActive = false,
-  inspectBySpan,
-  novelId,
-  chapterId,
-  castMembers = [],
-  castByMemberId,
-  apiBase = "http://127.0.0.1:8000",
-  onPinXray,
-  onGoldSaved,
-  onCorrectionApplied,
-}: Props) {
+/**
+ * Panel Mode: stages one block like a vertical-scroll comic panel, using type, space and
+ * colour only. Every word of the block is rendered, in order.
+ */
+export function PanelRenderer({ item, ctx, highlighted = false }: Props) {
   const [openSpanIdx, setOpenSpanIdx] = useState<number | null>(null);
   const [correctOpen, setCorrectOpen] = useState(false);
 
-  const { block, kind, gutterBefore, side, showSpeakerLabel, placeLabel, systemRows } =
-    item;
+  const { block, gutterBefore, side, showSpeakerLabel, placeLabel, systemRows } = item;
+  const sfxOnly = item.kind === "narration" && isSfxOnlyBlock(block);
+  const kind = sfxOnly ? "sfx" : item.kind;
   const gutterCls = GUTTER_CLASS[gutterBefore];
-  const highlightCls = highlighted
-    ? "ring-2 ring-amber-400/70 transition-shadow duration-500"
+  const hl = highlighted
+    ? "ring-2 ring-[var(--pp-accent)] ring-offset-4 ring-offset-[var(--pp-bg)] transition-shadow duration-500"
     : "";
 
   const wrapperAttrs = {
@@ -77,21 +50,20 @@ export function PanelRenderer({
 
   if (!spansMatchCanonicalText(block)) {
     return (
-      <div {...wrapperAttrs} className={`pp-panel ${gutterCls} ${highlightCls}`}>
-        <p className="mx-auto max-w-[62ch] leading-[1.75] text-[var(--pp-fg)]">
+      <div {...wrapperAttrs} className={`pp-panel ${gutterCls} ${hl}`}>
+        <p data-text-root className="pp-measure mx-auto">
           {block.text}
         </p>
       </div>
     );
   }
 
-  // Optional place header before a non-scene-cut block that starts a new scene
   const placeBanner =
     placeLabel && kind !== "scene_cut" ? (
-      <div className="mb-4 flex items-center justify-center gap-3 text-[11px] uppercase tracking-[0.22em] text-[var(--pp-muted)]">
-        <span className="h-px flex-1 bg-[var(--pp-border)]" />
+      <div className="mb-6 flex items-center justify-center gap-4 font-sans text-[11px] font-semibold uppercase tracking-[0.3em] text-[var(--pp-muted)]">
+        <span className="pp-scene-cut-line h-px flex-1 bg-[var(--pp-border)]" />
         <span>{placeLabel}</span>
-        <span className="h-px flex-1 bg-[var(--pp-border)]" />
+        <span className="pp-scene-cut-line h-px flex-1 bg-[var(--pp-border)]" />
       </div>
     ) : null;
 
@@ -101,256 +73,223 @@ export function PanelRenderer({
         {...wrapperAttrs}
         role="separator"
         aria-label={placeLabel ? `Scene break: ${placeLabel}` : "Scene break"}
-        className={`pp-panel ${gutterCls} my-4 flex flex-col items-center gap-2 py-4 text-center`}
+        className={`pp-panel ${gutterCls} mb-10 flex flex-col items-center gap-3 py-6 text-center`}
       >
-        <div className="flex w-full items-center justify-center gap-4 text-xs tracking-[0.35em] text-[var(--pp-muted)] select-none">
-          <span className="h-px flex-1 bg-[var(--pp-border)]" />
-          <span>{placeLabel ?? block.text}</span>
-          <span className="h-px flex-1 bg-[var(--pp-border)]" />
+        <div className="flex w-full items-center gap-5 text-[var(--pp-muted)] select-none">
+          <span className="pp-scene-cut-line h-px flex-1 bg-gradient-to-r from-transparent to-[var(--pp-border-strong)]" />
+          <span data-text-root className="font-sans text-xs tracking-[0.6em]">
+            {block.text}
+          </span>
+          <span className="pp-scene-cut-line h-px flex-1 bg-gradient-to-l from-transparent to-[var(--pp-border-strong)]" />
         </div>
+        {placeLabel && (
+          <div className="font-sans text-[13px] font-semibold uppercase tracking-[0.32em] text-[var(--pp-fg-soft)]">
+            {placeLabel}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (kind === "sfx") {
+    return (
+      <div
+        {...wrapperAttrs}
+        className={`pp-panel pp-sfx-panel ${gutterCls} flex min-h-[200px] items-center justify-center py-10 ${hl}`}
+      >
+        {placeBanner}
+        <p data-text-root className="text-center">
+          <SfxText text={block.text} wholeBlock />
+        </p>
       </div>
     );
   }
 
   if (kind === "beat") {
     return (
-      <div
-        {...wrapperAttrs}
-        className={`pp-panel ${gutterCls} flex min-h-[200px] flex-col items-center justify-center rounded-xl border border-[var(--pp-border)]/70 bg-[var(--pp-dialogue-bg)] px-6 py-12 text-center ${highlightCls}`}
-      >
+      <div {...wrapperAttrs} className={`pp-panel ${gutterCls} mb-16`}>
         {placeBanner}
-        <p className="max-w-[34ch] text-2xl font-semibold leading-snug tracking-tight text-[var(--pp-fg)]">
-          {block.text}
-        </p>
+        <div
+          className={`pp-beat flex min-h-[min(62vh,520px)] items-center justify-center rounded-2xl px-8 py-16 text-center ${hl}`}
+        >
+          <div className="pp-speedlines" aria-hidden="true" />
+          <p data-text-root className="pp-beat-text max-w-[22ch]">
+            <SfxText text={block.text} wholeBlock />
+          </p>
+        </div>
       </div>
     );
   }
 
   if (kind === "system_panel") {
+    const [head, ...rest] = systemRows ?? [];
     return (
-      <div
-        {...wrapperAttrs}
-        className={`pp-panel ${gutterCls} rounded-lg border border-[var(--pp-sys-border)] bg-[var(--pp-sys-bg)] px-5 py-4 font-mono text-sm leading-relaxed text-[var(--pp-sys-fg)] shadow-sm ${highlightCls}`}
-      >
+      <div {...wrapperAttrs} className={`pp-panel ${gutterCls} mx-auto max-w-[560px]`}>
         {placeBanner}
-        <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--pp-muted)]">
-          System
+        <div className={`pp-system rounded-xl px-6 py-5 font-mono text-[0.8em] leading-relaxed text-[var(--pp-sys-fg)] ${hl}`}>
+          <div data-text-root>
+            {systemRows && head ? (
+              <>
+                <div className="pp-sys-row mb-3 flex items-center justify-between gap-4 border-b border-[var(--pp-sys-border)] pb-3" style={{ "--i": 0 } as React.CSSProperties}>
+                  <span className="flex items-center gap-2 font-sans text-[11px] font-bold uppercase tracking-[0.28em]">
+                    <span className="inline-block h-2 w-2 rotate-45 bg-current" aria-hidden="true" />
+                    {head.key}
+                  </span>
+                  <span className="rounded-full border border-[var(--pp-sys-border)] px-2.5 py-0.5 font-sans text-[11px] font-semibold">
+                    {head.value}
+                  </span>
+                </div>
+                {rest.length > 0 && (
+                  <dl className="grid grid-cols-[minmax(120px,auto)_1fr] gap-x-6 gap-y-1.5">
+                    {rest.map((row, idx) => (
+                      <div key={idx} className="pp-sys-row contents" style={{ "--i": idx + 1 } as React.CSSProperties}>
+                        <dt className="pp-sys-row opacity-70" style={{ "--i": idx + 1 } as React.CSSProperties}>{row.key}</dt>
+                        <dd className="pp-sys-row font-semibold" style={{ "--i": idx + 1 } as React.CSSProperties}>{row.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </>
+            ) : (
+              <div className="pp-sys-row">{block.text}</div>
+            )}
+          </div>
         </div>
-        {systemRows ? (
-          <dl className="grid grid-cols-[minmax(90px,auto)_1fr] gap-x-4 gap-y-1.5">
-            {systemRows.map((row, idx) => (
-              <div key={idx} className="contents">
-                <dt className="font-semibold text-[var(--pp-muted)]">{row.key}</dt>
-                <dd className="text-[var(--pp-sys-fg)]">{row.value}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : (
-          <div>{block.text}</div>
-        )}
       </div>
     );
   }
 
   if (kind === "letter") {
     return (
-      <div
-        {...wrapperAttrs}
-        className={`pp-panel ${gutterCls} rounded-md border border-[var(--pp-border-strong)]/60 bg-[var(--pp-letter-bg)] px-7 py-6 font-serif leading-[1.82] text-[var(--pp-fg)] shadow-inner ${highlightCls}`}
-      >
+      <div {...wrapperAttrs} className={`pp-panel ${gutterCls} mx-auto max-w-[540px] py-2`}>
         {placeBanner}
-        <p className="italic">{block.text}</p>
+        <div className={`pp-letter rounded-sm px-8 py-7 text-[0.98em] italic leading-[1.9] ${hl}`}>
+          <p data-text-root>{block.text}</p>
+        </div>
       </div>
     );
   }
 
   if (kind === "thought") {
     return (
-      <div
-        {...wrapperAttrs}
-        className={`pp-panel ${gutterCls} mx-auto max-w-[56ch] px-6 py-1 italic leading-[1.78] text-[var(--pp-fg)] ${highlightCls}`}
-      >
+      <div {...wrapperAttrs} className={`pp-panel ${gutterCls} mx-auto max-w-[52ch]`}>
         {placeBanner}
-        <p>{block.text}</p>
+        <div className={`rounded-[2rem] border border-dashed border-[var(--pp-border-strong)] bg-[var(--pp-dialogue-bg)] px-7 py-4 text-center italic ${hl}`}>
+          <p data-text-root>{block.text}</p>
+        </div>
       </div>
     );
   }
 
   if (kind === "exchange") {
     const firstSpeech = block.spans.find((s) => s.type === "speech");
-    const matchedMember =
-      firstSpeech?.speaker != null
-        ? castByMemberId?.get(firstSpeech.speaker)
-        : undefined;
-    const speakerLabel =
-      matchedMember?.display_name ?? firstSpeech?.explicit_name ?? null;
-    const accent = matchedMember
-      ? HUE_SLOTS[theme][matchedMember.hue_slot]
-      : colorForName(speakerLabel, theme);
-    const initials =
-      matchedMember?.initials ??
-      (speakerLabel ? initialsForName(speakerLabel) : "");
-
+    const speaker = side === "neutral" ? null : resolveSpeaker(firstSpeech, ctx.cast, ctx.theme);
+    const delivery = detectDelivery(block);
     const activeInspect =
-      openSpanIdx !== null
-        ? inspectBySpan?.get(`${block.block_id}:${openSpanIdx}`)
-        : undefined;
+      openSpanIdx !== null ? ctx.inspectBySpan.get(`${block.block_id}:${openSpanIdx}`) : undefined;
 
-    const canEditSpeaker =
-      novelId !== undefined &&
-      chapterId !== undefined &&
-      firstSpeech !== undefined &&
-      onCorrectionApplied !== undefined;
-
-    const alignCls =
-      side === "right"
-        ? "ml-auto rounded-2xl rounded-br-sm border-r-[3px]"
-        : side === "left"
-        ? "mr-auto rounded-2xl rounded-bl-sm border-l-[3px]"
-        : "mx-auto rounded-xl border-l-[3px]";
-
-    const borderStyle =
-      side === "right"
-        ? { borderRightColor: accent ?? "var(--pp-border-strong)" }
-        : { borderLeftColor: accent ?? "var(--pp-border-strong)" };
+    const tail = side === "right" ? "right" : side === "left" ? "left" : "center";
+    const showCrest = speaker && showSpeakerLabel;
+    const crest = (
+      <div className="w-10 shrink-0 self-end pb-1" aria-hidden={!showCrest}>
+        {showCrest && <Crest initials={speaker.initials} color={speaker.accent} seed={speaker.key} size={40} />}
+      </div>
+    );
 
     return (
       <div {...wrapperAttrs} className={`pp-panel ${gutterCls}`}>
         {placeBanner}
         <div
-          className={`group max-w-[88%] border border-[var(--pp-border)]/70 bg-[var(--pp-dialogue-bg)] px-4 py-3 ${alignCls} ${highlightCls}`}
-          style={borderStyle}
+          className={`flex items-end gap-3 ${
+            side === "right" ? "flex-row-reverse" : side === "neutral" ? "justify-center" : ""
+          }`}
         >
-          {speakerLabel && showSpeakerLabel ? (
-            <div
-              className={`mb-1 flex items-center gap-2 text-xs font-semibold tracking-wide ${
-                side === "right" ? "justify-end" : "justify-start"
-              }`}
-            >
+          {side !== "neutral" && crest}
+          <div
+            className={`pp-bubble group max-w-[min(78%,620px)] px-5 py-3.5 ${hl}`}
+            data-tail={delivery === "shout" ? undefined : tail}
+            data-delivery={delivery}
+            data-side={side}
+            data-speaker-color={speaker?.accent ? "" : undefined}
+            style={{ "--pp-speaker": speaker?.accent ?? undefined } as React.CSSProperties}
+          >
+            {speaker && showSpeakerLabel ? (
               <button
                 type="button"
-                disabled={!canEditSpeaker}
                 onClick={() => setCorrectOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1 hover:bg-[var(--pp-border)]/40 disabled:hover:bg-transparent"
-                title={canEditSpeaker ? "Click to reassign speaker" : undefined}
-              >
-                <span
-                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-                  style={{
-                    border: `1px solid ${accent ?? "var(--pp-border-strong)"}`,
-                    color: accent ?? "var(--pp-fg)",
-                  }}
-                >
-                  {initials}
-                </span>
-                <span style={{ color: accent ?? "var(--pp-fg)" }}>
-                  {speakerLabel}
-                </span>
-              </button>
-            </div>
-          ) : (
-            canEditSpeaker && (
-              <div
-                className={`mb-0.5 flex ${
+                className={`pp-focusable mb-1 flex w-full items-center gap-2 font-sans text-[12px] font-bold tracking-wide ${
                   side === "right" ? "justify-end" : "justify-start"
                 }`}
+                title="Click to reassign speaker"
               >
-                <button
-                  type="button"
-                  onClick={() => setCorrectOpen((v) => !v)}
-                  className="hidden text-[10px] text-[var(--pp-muted)] hover:text-[var(--pp-fg)] group-hover:inline-block"
-                >
-                  {speakerLabel ? `Edit (${speakerLabel})` : "+ Assign speaker"}
-                </button>
-              </div>
-            )
-          )}
-
-          <p className="leading-[1.72] text-[var(--pp-fg)]">
-            {block.spans.map((sp, i) => {
-              const slice = block.text.slice(sp.start, sp.end);
-              if (sp.type === "speech") {
-                const info = inspectBySpan?.get(`${block.block_id}:${i}`);
-                return (
-                  <span key={i} className="text-[var(--pp-fg)]">
-                    {xrayActive && info && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onPinXray?.();
-                          setOpenSpanIdx((prev) => (prev === i ? null : i));
-                        }}
-                        className="mr-1.5 inline-flex items-center rounded border border-amber-400/50 bg-amber-500/15 px-1.5 py-0.5 align-middle font-mono text-[10px] text-amber-400 hover:bg-amber-500/25"
-                        title={info.reason}
-                      >
-                        q{info.q_id} · {info.source} · {info.score.toFixed(2)}
-                      </button>
-                    )}
-                    {slice}
-                  </span>
-                );
-              }
-              return (
-                <span key={i} className="text-[var(--pp-muted)]">
-                  {slice}
+                <span className="pp-speaker-name" style={{ color: speaker.accent ?? undefined }}>
+                  {speaker.label}
                 </span>
-              );
-            })}
-          </p>
+                {firstSpeech?.source === "user" && (
+                  <span className="text-[10px] font-normal text-[var(--pp-muted)]">(edited)</span>
+                )}
+              </button>
+            ) : (
+              firstSpeech && (
+                <div className={`flex ${side === "right" ? "justify-end" : "justify-start"}`}>
+                  <button
+                    type="button"
+                    onClick={() => setCorrectOpen((v) => !v)}
+                    className="mb-0.5 hidden font-sans text-[11px] text-[var(--pp-muted)] hover:text-[var(--pp-fg)] group-hover:inline-block"
+                  >
+                    {speaker ? `Edit (${speaker.label})` : "+ Assign speaker"}
+                  </button>
+                </div>
+              )
+            )}
 
-          {correctOpen && canEditSpeaker && (
-            <CorrectionPopover
-              apiBase={apiBase}
-              novelId={novelId}
-              chapterId={chapterId}
-              blockId={block.block_id}
-              utf16Start={firstSpeech.start}
-              utf16End={firstSpeech.end}
-              currentLabel={speakerLabel}
-              castMembers={castMembers}
-              theme={theme}
-              onApplied={onCorrectionApplied}
-              onClose={() => setCorrectOpen(false)}
-            />
-          )}
+            <p data-text-root className="leading-[1.65]">
+              <SpanText block={block} ctx={ctx} onBadge={(i) => setOpenSpanIdx((p) => (p === i ? null : i))} />
+            </p>
 
-          {activeInspect && chapterId !== undefined && (
-            <XrayPopover
-              item={activeInspect}
-              chapterId={chapterId}
-              apiBase={apiBase}
-              onSaved={(total) => onGoldSaved?.(total)}
-              onClose={() => setOpenSpanIdx(null)}
-            />
-          )}
+            {correctOpen && firstSpeech && (
+              <CorrectionPopover
+                apiBase={ctx.apiBase}
+                novelId={ctx.novelId}
+                chapterId={ctx.chapterId}
+                blockId={block.block_id}
+                utf16Start={firstSpeech.start}
+                utf16End={firstSpeech.end}
+                currentLabel={speaker?.label ?? null}
+                castMembers={ctx.castMembers}
+                theme={ctx.theme}
+                onApplied={ctx.onCorrectionApplied}
+                onClose={() => setCorrectOpen(false)}
+              />
+            )}
+            {activeInspect && (
+              <XrayPopover
+                item={activeInspect}
+                chapterId={ctx.chapterId}
+                apiBase={ctx.apiBase}
+                onSaved={ctx.onGoldSaved}
+                onClose={() => setOpenSpanIdx(null)}
+              />
+            )}
+          </div>
+          {side !== "neutral" && <div className="w-10 shrink-0" aria-hidden="true" />}
         </div>
       </div>
     );
   }
 
-  // Narration panel (62ch column, 1.75 line height, display-only paragraph breaks)
-  if (block.display_breaks.length > 0) {
-    const points = [0, ...block.display_breaks, block.text.length];
-    return (
-      <div
-        {...wrapperAttrs}
-        className={`pp-panel ${gutterCls} mx-auto max-w-[62ch] space-y-3.5 leading-[1.75] text-[var(--pp-fg)] ${highlightCls}`}
-      >
-        {placeBanner}
+  // Narration panel: a readable column, display-only paragraph breaks
+  const points = [0, ...block.display_breaks, block.text.length];
+  return (
+    <div {...wrapperAttrs} className={`pp-panel ${gutterCls} pp-measure mx-auto ${hl}`}>
+      {placeBanner}
+      <div data-text-root className="pp-narration-panel space-y-[0.75em]">
         {points.slice(0, -1).map((start, idx) => (
-          <p key={idx}>{block.text.slice(start, points[idx + 1])}</p>
+          <p key={idx}>
+            <SfxText text={block.text.slice(start, points[idx + 1])} />
+          </p>
         ))}
       </div>
-    );
-  }
-
-  return (
-    <div
-      {...wrapperAttrs}
-      className={`pp-panel ${gutterCls} mx-auto max-w-[62ch] leading-[1.75] text-[var(--pp-fg)] ${highlightCls}`}
-    >
-      {placeBanner}
-      <p>{block.text}</p>
     </div>
   );
 }

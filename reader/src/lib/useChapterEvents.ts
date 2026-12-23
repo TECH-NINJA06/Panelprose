@@ -82,6 +82,7 @@ export function useChapterEvents({
   useEffect(() => {
     pendingBlocksRef.current = new Map();
     serverVersionRef.current = chapter?.version ?? 0;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset buffered count on chapter switch
     setPendingCount(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapter?.chapter_id]);

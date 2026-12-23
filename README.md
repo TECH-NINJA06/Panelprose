@@ -15,7 +15,11 @@
 
 ## Features
 
-* **Calm Mode & Panel Mode (`p`):** Switch seamlessly between comfortable, speaker-labeled prose and a deterministic vertical-scroll comic layout with alternating dialogue bubbles, pacing gutters, aligned monospace system cards, dramatic impact beats (capped at 3 per chapter), `@property` ambient mood lighting, and an opt-in Focus Beat dimming slider.
+* **Calm Mode & Panel Mode (`p`):** Switch between comfortable, speaker-labeled prose and a deterministic vertical-scroll comic layout: speech bubbles that alternate sides by speaker, pacing gutters, glowing system windows whose rows type in, letters on paper, full-panel impact beats with speed lines (capped at 3 per chapter), `@property` ambient mood lighting, and an opt-in Focus Beat dimming slider.
+* **Bubbles that read the text:** The speech verb already in the sentence picks the balloon — `shouted` gets a jagged burst, `whispered`/`hissed` a dashed one — and capitalised onomatopoeia (`CRACK`, `BOOM`, `THUD`) becomes comic lettering in place. Every character is still the original text.
+* **Art styles (`m`), per book:** *Webtoon* (full colour, soft glow), *Manga* (ink borders, screentone, speed lines, black-and-white SFX) and *Noir* (film grain, letterboxed beats, one red accent). Styles are drawn with CSS and SVG only — no images, nothing copied from any existing adaptation.
+* **Story moments:** A toast introduces each character the moment the story names them, an **identity reveal card** plays when you read the line that unmasks someone, and a **mood strip** beside the scrollbar maps the chapter's scenes and beats (click to jump). Fog, embers, rain or warm light drift behind Panel Mode to match the scene (off with reduced motion).
+* **Works with zero models:** Rules stage letters, impact beats and lexical scene moods, so Panel Mode is fully staged offline. A background worker drains the enrichment queue in-process; model answers replace the rule staging whenever a provider is configured.
 * **Spoiler-Free Cast Drawer (`c`):** Tracks every character up to the exact line currently in view (or up to your furthest finished chapter). Handles disguises and transitive identity reveals via Union-Find while keeping earlier chapters spoiler-free.
 * **Inline Text-Anchored Corrections:** Click any speaker pill to reassign a speaker. Corrections anchor to the exact quote plus ±32 characters of surrounding context so they survive EPUB/TXT re-imports even when paragraph counts shift.
 * **Attribution X-Ray (hold `X`):** Inspect the source (`rule`, `model`, `escalation`, `user`), calibrated score, and reasoning for every quote—and click any badge to save gold labels to `gold_labels.jsonl`.
@@ -76,7 +80,16 @@ From the repository root:
 .\scripts\start.ps1
 ```
 
-Open **`http://localhost:3000`** and import `demo\the_fog_at_pier_nine.txt` (or any `.epub` / `.txt` file you own).
+Open **`http://localhost:3000`** and import `demo\the_fog_at_pier_nine.txt` (or any `.epub` / `.txt` file you own). The demo is an original three-chapter harbour mystery written to exercise every panel type, sound effects, shouts and whispers, and a masked character whose identity is revealed in chapter 3.
+
+Add `-LocalOnly` to never send chapter text to a cloud model. To run the processes separately:
+
+```powershell
+cd engine;  uv run --env-file .env python -m uvicorn panelprose.api:app --host 127.0.0.1 --port 8000
+cd reader;  npm run dev
+```
+
+Set `PANELPROSE_WORKER=0` to disable the background enrichment worker, `PANELPROSE_LOCAL_ONLY=1` to block cloud providers, and `PANELPROSE_OLLAMA_MODEL=<model>` to enable a local Ollama provider. Plain-text imports split into chapters at lines such as `Chapter 3: The Lantern` or `Prologue`; a short title/`by Author` block before the first heading becomes the book's metadata.
 
 ### 3. Optional: Configure Model API Keys
 
@@ -97,10 +110,14 @@ You can also run completely offline using **Rules Only** or a local **Ollama** i
 | :--- | :--- |
 | `[` / `]` | Previous / Next chapter |
 | `p` | Toggle **Calm Mode** / **Panel Mode** |
+| `m` | Cycle art style: Webtoon · Manga · Noir (remembered per book) |
 | `c` | Toggle spoiler-free **Cast Drawer** |
 | `a` | Toggle **Ask the Story So Far** |
+| `l` | Chapter list |
+| `s` | Reading settings (theme, typeface, size, spacing, width, effects, local-only) |
 | Hold `X` | Peek **Attribution X-Ray** overlay |
-| `t` | Toggle Dark / Light theme |
+| `t` | Cycle Night / Day / Sepia theme |
+| `?` | Show all shortcuts |
 
 ---
 
@@ -138,7 +155,7 @@ uv run --env-file .env python -m panelprose.attribution.eval --mode record --cas
 
 ## Testing
 
-### Engine Suite (27 tests — Integrity, Attribution, Leak Safety, 30-Question Spoiler Gate)
+### Engine Suite (33 tests — Integrity, Attribution, Leak Safety, 30-Question Spoiler Gate, Staging, Worker)
 
 ```powershell
 cd engine
@@ -183,14 +200,15 @@ panelprose/
 │   │   ├── memory.py               # cast_at() timeline memory + Union-Find reveals
 │   │   ├── queue.py                # SQLite leased job queue & jump cancellation
 │   │   ├── rules.py                # Rung 0–1 deterministic span rules
-│   │   ├── worker.py               # Enrichment worker & versioned patch broker
+│   │   ├── staging.py              # Zero-model letters, impact beats & scene moods
+│   │   ├── worker.py               # Enrichment worker, reveal rule & versioned patch broker
 │   │   └── attribution/            # Rung 2–4 ladder, providers, calibrator, eval CLI
-│   └── tests/                      # 27 pytest + Hypothesis property tests
+│   └── tests/                      # 33 pytest + Hypothesis property tests
 ├── reader/
 │   ├── src/
 │   │   ├── app/                    # Next.js App Router page + @property mood CSS
-│   │   ├── components/             # Calm/Panel renderers, Cast/Ask drawers, Audio bar
-│   │   └── lib/                    # Panel layout engine, SSE hook, Cast audio, types
+│   │   ├── components/             # Calm/Panel renderers, crests, drawers, settings, reveal card, mood FX
+│   │   └── lib/                    # Panel layout engine, delivery & SFX staging, prefs, SSE hook, Cast audio
 │   └── tests/                      # Playwright stability, snapshot, and E2E tests
 └── scripts/
     ├── gen-types.ps1               # OpenAPI -> TypeScript generator

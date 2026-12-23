@@ -73,7 +73,7 @@ export function CorrectionPopover({
     <div
       role="dialog"
       aria-label="Correct speaker"
-      className="mt-2 rounded-md border border-[var(--pp-border-strong)] bg-[var(--pp-bg)] p-3 text-xs shadow-lg"
+      className="pp-pop relative z-10 mt-2 rounded-xl border border-[var(--pp-border-strong)] bg-[var(--pp-surface)] p-3 font-sans text-xs not-italic shadow-xl"
     >
       <div className="mb-2 flex items-center justify-between text-[var(--pp-muted)]">
         <span className="font-medium text-[var(--pp-fg)]">Reassign speaker</span>
@@ -122,12 +122,12 @@ export function CorrectionPopover({
           value={nameInput}
           onChange={(e) => setNameInput(e.target.value)}
           placeholder="Type name (blank = unknown)"
-          className="min-w-[160px] flex-1 rounded border border-[var(--pp-border)] bg-transparent px-2 py-1 text-[var(--pp-fg)]"
+          className="min-w-[160px] flex-1 rounded-md border border-[var(--pp-border)] bg-[var(--pp-bg)] px-2 py-1 text-[var(--pp-fg)]"
         />
         <button
           type="submit"
           disabled={saving}
-          className="rounded border border-[var(--pp-border-strong)] px-2.5 py-1 font-medium hover:bg-[var(--pp-dialogue-bg)] disabled:opacity-50"
+          className="rounded-md bg-[var(--pp-accent)] px-2.5 py-1 font-semibold text-[var(--pp-accent-fg)] disabled:opacity-50"
         >
           {saving ? "Saving…" : "Save"}
         </button>
