@@ -8,6 +8,7 @@ import sqlite3
 import threading
 from dataclasses import dataclass
 
+from .ask import index_novel_blocks
 from .attribution.ladder import (
     DEFAULT_RUNG3_MODEL,
     DEFAULT_RUNG4_MODEL,
@@ -551,7 +552,9 @@ def run_one_job(
     if broker:
         broker.publish(nid, {"type": "job_status", "job_id": job.id, "state": "running", "payload": job.payload})
     try:
-        if job.kind == "enrich":
+        if job.kind == "index":
+            index_novel_blocks(conn, nid)
+        elif job.kind == "enrich":
             compile_and_patch_chapter(
                 conn,
                 novel_id=nid,

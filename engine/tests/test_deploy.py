@@ -40,3 +40,25 @@ def test_no_token_configured_keeps_local_behaviour(tmp_path: Path) -> None:
     client = TestClient(create_app(tmp_path / "t.db", access_token=""))
     assert client.get("/novels").status_code == 200
     assert client.get("/novels", headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_upload_returns_before_search_indexing_which_the_worker_runs(tmp_path: Path) -> None:
+    import time
+
+    from panelprose.db import connect
+
+    app = create_app(tmp_path / "t.db", access_token="", start_worker=True, local_only=True)
+    with TestClient(app) as client:
+        body = "Chapter 1\n\n“Hold the line,” Mara said.\n\nThe fog thickened.\n"
+        nid = client.post("/novels", files={"file": ("w.txt", body.encode(), "text/plain")}).json()["id"]
+
+        deadline = time.time() + 10
+        indexed = 0
+        while time.time() < deadline and not indexed:
+            conn = connect(tmp_path / "t.db")
+            indexed = conn.execute(
+                "SELECT COUNT(*) FROM block_search WHERE novel_id = ?", (nid,)
+            ).fetchone()[0]
+            conn.close()
+            time.sleep(0.1)
+        assert indexed == 3

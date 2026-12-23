@@ -55,7 +55,11 @@ def import_novel_file(
     conn: sqlite3.Connection,
     file_path: Path,
     original_filename: str,
+    *,
+    index_now: bool = True,
 ) -> dict:
+    """Import an EPUB/TXT. With index_now=False the caller schedules search indexing
+    (the API hands it to the background worker so uploads return quickly)."""
     suffix = Path(original_filename).suffix.lower()
     if suffix == ".epub":
         parsed: ParsedNovel = ingest_epub(file_path)
@@ -136,7 +140,8 @@ def import_novel_file(
             (novel_id,),
         )
 
-    index_novel_blocks(conn, novel_id)
+    if index_now:
+        index_novel_blocks(conn, novel_id)
 
     return {
         "id": novel_id,

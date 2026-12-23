@@ -106,57 +106,60 @@ def index_novel_blocks(
     *,
     embedder: Embedder | None = None,
 ) -> int:
-    """Populate/refresh block_search (and FTS5 triggers) for all blocks of a novel."""
+    """Populate/refresh block_search (and FTS5 triggers) for all blocks of a novel.
+
+    Works one chapter at a time so memory stays flat: a 270-chapter novel used to peak
+    above 500 MiB by loading every chapter's text once per paragraph.
+    """
     emb = embedder or HashNGramEmbedder()
-    rows = conn.execute(
-        """
-        SELECT
-            b.id AS block_id,
-            c.id AS chapter_id,
-            c.ordinal AS chapter_ordinal,
-            b.ordinal AS block_ordinal,
-            b.start,
-            b.end,
-            c.canonical_text
-        FROM block b
-        JOIN chapter c ON c.id = b.chapter_id
-        WHERE c.novel_id = ?
-        ORDER BY c.ordinal ASC, b.ordinal ASC
-        """,
+    chapters = conn.execute(
+        "SELECT id, ordinal FROM chapter WHERE novel_id = ? ORDER BY ordinal ASC",
         (novel_id,),
     ).fetchall()
 
-    payload = []
-    for r in rows:
-        text = str(r["canonical_text"])[int(r["start"]) : int(r["end"])]
-        pos = make_position(int(r["chapter_ordinal"]), int(r["block_ordinal"]))
-        blob = pack_embedding(emb.embed(text))
-        payload.append(
-            (
-                int(r["block_id"]),
-                novel_id,
-                int(r["chapter_id"]),
-                int(r["chapter_ordinal"]),
-                int(r["block_ordinal"]),
-                pos,
-                text,
-                blob,
-            )
-        )
-
     with conn:
         conn.execute("DELETE FROM block_search WHERE novel_id = ?", (novel_id,))
-        conn.executemany(
-            """
-            INSERT INTO block_search (
-                block_id, novel_id, chapter_id, chapter_ordinal,
-                block_ordinal, position, text, embedding
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            payload,
+
+    total = 0
+    for ch in chapters:
+        chapter_id = int(ch["id"])
+        chapter_ordinal = int(ch["ordinal"])
+        canonical = str(
+            conn.execute(
+                "SELECT canonical_text FROM chapter WHERE id = ?", (chapter_id,)
+            ).fetchone()["canonical_text"]
         )
-    return len(payload)
+        payload = []
+        for r in conn.execute(
+            "SELECT id, ordinal, start, end FROM block WHERE chapter_id = ? ORDER BY ordinal ASC",
+            (chapter_id,),
+        ).fetchall():
+            text = canonical[int(r["start"]) : int(r["end"])]
+            payload.append(
+                (
+                    int(r["id"]),
+                    novel_id,
+                    chapter_id,
+                    chapter_ordinal,
+                    int(r["ordinal"]),
+                    make_position(chapter_ordinal, int(r["ordinal"])),
+                    text,
+                    pack_embedding(emb.embed(text)),
+                )
+            )
+        with conn:
+            conn.executemany(
+                """
+                INSERT INTO block_search (
+                    block_id, novel_id, chapter_id, chapter_ordinal,
+                    block_ordinal, position, text, embedding
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                payload,
+            )
+        total += len(payload)
+    return total
 
 
 def ensure_novel_indexed(

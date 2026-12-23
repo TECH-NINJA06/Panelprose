@@ -523,7 +523,18 @@ def create_app(
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
                 tmp.write(content)
                 tmp_path = Path(tmp.name)
-            result = import_novel_file(conn, tmp_path, filename)
+            result = import_novel_file(conn, tmp_path, filename, index_now=False)
+            if not result["deduplicated"]:
+                # Search indexing is the slow part of an import: run it in the worker,
+                # ahead of enrichment (Ask indexes on demand if it is asked first)
+                enqueue_job(
+                    conn,
+                    dedupe_key=f"index:{result['id']}",
+                    kind="index",
+                    payload={"novel_id": result["id"]},
+                    priority=-1,
+                    requeue_done=True,
+                )
             return ImportNovelResponseDTO(**result)
         except (ArchiveSecurityError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
